@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="vendor/autoload.php" colors="true" failOnWarning="true" failOnRisky="true" cacheDirectory=".phpunit.cache">
+  <testsuites><testsuite name="Octane HTTP"><directory>tests</directory></testsuite></testsuites>
+  <logging><junit outputFile="reports/junit.xml"/></logging>
+</phpunit>

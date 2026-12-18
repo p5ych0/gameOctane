@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+CUID=$(id -u)
+CGID=$(id -g)
+INTEGRATION_RUN="$(date -u +%s)-$$-$RANDOM"
+COMPOSE_PROJECT_NAME="gameoctane-${INTEGRATION_RUN}"
+APP_KEY="base64:$(head -c 32 /dev/urandom | base64)"
+ADA_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+BOHDAN_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+SPECTATOR_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+REPLACEMENT_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+export CUID CGID INTEGRATION_RUN COMPOSE_PROJECT_NAME APP_KEY ADA_TOKEN BOHDAN_TOKEN SPECTATOR_TOKEN REPLACEMENT_TOKEN
+mkdir -p reports
+report=$(mktemp -d "$PWD/reports/run-XXXXXXXX")
+cleanup() {
+    docker compose logs --no-color app peer > "$report/server.log" 2>&1 || true
+    docker cp "${COMPOSE_PROJECT_NAME}-tests-run:/workspace/Work/gameOctane/reports/." "$report/" >/dev/null 2>&1 || true
+    docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+if ! docker compose up -d --wait app peer; then
+    docker compose logs --no-color prepare app peer
+    exit 1
+fi
+docker compose run --name "${COMPOSE_PROJECT_NAME}-tests-run" --no-deps -T tests
+docker compose run --rm --no-deps -T tests php scripts/restart.php prepare
+docker compose restart app
+docker compose run --rm --no-deps -T tests php scripts/restart.php verify
+printf 'Octane HTTP reports: %s\n' "$report"

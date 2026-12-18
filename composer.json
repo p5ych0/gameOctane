@@ -1,0 +1,98 @@
+{
+    "name": "p5ych0/game-octane",
+    "description": "Isolated Laravel Octane verification host for the game packages",
+    "type": "project",
+    "license": "MIT",
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../gameLobby/integration",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/game-integration": "dev-main"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../gameLobby",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/gamelobby": "dev-main"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../gamePlayer",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/gameplayer": "dev-main"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../cardgames",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/cardgames": "dev-main"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../bonus-manager/packages/p5ych0/carddeck",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/carddeck": "dev-main"
+                }
+            }
+        }
+    ],
+    "require": {
+        "php": "^8.5",
+        "ext-swoole": "*",
+        "ext-pdo_pgsql": "*",
+        "laravel/framework": "^13.0",
+        "laravel/octane": "^2.0",
+        "p5ych0/game-integration": "dev-main"
+    },
+    "require-dev": {
+        "nikic/php-parser": "^5.6",
+        "phpunit/phpunit": "^13.0",
+        "ext-curl": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "P5ych0\\GameOctane\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "P5ych0\\GameOctane\\Tests\\": "tests/"
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "config": {
+        "sort-packages": true
+    },
+    "scripts": {
+        "lint": "find src bootstrap config routes public tests scripts -type f -name '*.php' -print0 | xargs -0 -n 1 php -l && php -l artisan",
+        "rules": "@php scripts/rules.php",
+        "rules:self-test": "@php scripts/check-rules.php",
+        "check": [
+            "@lint",
+            "@rules",
+            "@rules:self-test",
+            "@test"
+        ],
+        "test": "@php vendor/bin/phpunit"
+    }
+}

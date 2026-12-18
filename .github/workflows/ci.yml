@@ -1,0 +1,55 @@
+name: Octane HTTP and restart
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: gameOctane
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: p5ych0/cardgames
+          ref: main
+          path: cardgames
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: p5ych0/gamePlayer
+          ref: main
+          path: gamePlayer
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: p5ych0/gameLobby
+          ref: main
+          path: gameLobby
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: p5ych0/carddeck
+          ref: main
+          path: bonus-manager/packages/p5ych0/carddeck
+          persist-credentials: false
+      - name: Octane HTTP and restart
+        working-directory: gameOctane
+        run: |
+          bash scripts/check.sh
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: octane-http
+          path: gameOctane/reports/
+          if-no-files-found: ignore
+          retention-days: 14

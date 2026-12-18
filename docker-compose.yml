@@ -1,0 +1,78 @@
+x-runtime: &runtime
+  image: ${PHP_IMAGE:-p5ych0/php-cli:8.5.11-zts-alpine-20260930}
+  working_dir: /tmp
+  environment: &environment
+    PUID: ${CUID:-1000}
+    PGID: ${CGID:-1000}
+    USER_NAME: octane
+    GROUP_NAME: octane
+    COMPOSER_HOME: /tmp/composer
+    APP_KEY: ${APP_KEY:?Use scripts/check.sh}
+    APP_ENV: testing
+    INTEGRATION_RUN: ${INTEGRATION_RUN:?Use scripts/check.sh}
+    INTEGRATION_DSN: pgsql:host=postgres;port=5432;dbname=gamelobby_test
+    INTEGRATION_USER: gamelobby_test
+    INTEGRATION_PASSWORD: isolated-test-only
+    ADA_TOKEN: ${ADA_TOKEN:?Use scripts/check.sh}
+    BOHDAN_TOKEN: ${BOHDAN_TOKEN:?Use scripts/check.sh}
+    SPECTATOR_TOKEN: ${SPECTATOR_TOKEN:?Use scripts/check.sh}
+    REPLACEMENT_TOKEN: ${REPLACEMENT_TOKEN:?Use scripts/check.sh}
+  volumes:
+    - workspace:/workspace
+    - .:/sources/gameOctane:ro
+    - ${GAMELOBBY_SOURCE:-../gameLobby}:/sources/gameLobby:ro
+    - ${GAMEPLAYER_SOURCE:-../gamePlayer}:/sources/gamePlayer:ro
+    - ${CARDGAMES_SOURCE:-../cardgames}:/sources/cardgames:ro
+    - ${CARDDECK_SOURCE:-../bonus-manager/packages/p5ych0/carddeck}:/sources/carddeck:ro
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: gamelobby_test
+      POSTGRES_USER: gamelobby_test
+      POSTGRES_PASSWORD: isolated-test-only
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U gamelobby_test -d gamelobby_test]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  permissions:
+    image: ${PHP_IMAGE:-p5ych0/php-cli:8.5.11-zts-alpine-20260930}
+    entrypoint: [chown, '${CUID:-1000}:${CGID:-1000}', /workspace]
+    volumes: [workspace:/workspace]
+  prepare:
+    <<: *runtime
+    command: [/bin/bash, /sources/gameOctane/scripts/prepare.sh]
+    depends_on:
+      postgres: {condition: service_healthy}
+      permissions: {condition: service_completed_successfully}
+  app:
+    <<: *runtime
+    command: [/bin/bash, /sources/gameOctane/scripts/server.sh]
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://localhost:8000/health]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+  peer:
+    <<: *runtime
+    command: [/bin/bash, /sources/gameOctane/scripts/server.sh]
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://localhost:8000/health]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+  tests:
+    <<: *runtime
+    working_dir: /workspace/Work/gameOctane
+    command: [/bin/bash, /sources/gameOctane/scripts/test.sh]
+    depends_on:
+      app: {condition: service_healthy}
+      peer: {condition: service_healthy}
+volumes:
+  workspace:
