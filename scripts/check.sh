@@ -14,8 +14,8 @@ export CUID CGID INTEGRATION_RUN COMPOSE_PROJECT_NAME APP_KEY ADA_TOKEN BOHDAN_T
 mkdir -p reports
 report=$(mktemp -d "$PWD/reports/run-XXXXXXXX")
 cleanup() {
-    docker compose logs --no-color app peer > "$report/server.log" 2>&1 || true
-    if [[ ! -s "$report/restart.json" ]]; then
+    docker compose logs --no-color app peer worker > "$report/server.log" 2>&1 || true
+    if [[ ! -s "$report/background.json" ]]; then
         docker compose cp app:/workspace/Work/gameOctane/reports/. "$report/" >/dev/null 2>&1 || true
     fi
     docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -27,8 +27,13 @@ if ! docker compose up -d --wait app peer; then
 fi
 docker compose run --rm --no-deps -T tests
 docker compose run --rm --no-deps -T tests php scripts/restart.php prepare
+docker compose run --rm --no-deps -T tests php scripts/background.php prepare
 docker compose restart app peer
 docker compose run --rm --no-deps -T tests php scripts/restart.php verify
+DEMO_PROVIDER_MODE=timeout_after_success docker compose up -d --no-deps worker
+docker compose run --rm --no-deps -T tests php scripts/background.php first-pass
+docker compose restart worker
+docker compose run --rm --no-deps -T tests php scripts/background.php recovery
 docker compose run --rm --no-deps -T tests php scripts/coverage.php
 docker compose cp app:/workspace/Work/gameOctane/reports/. "$report/"
 printf 'Octane HTTP reports: %s\n' "$report"

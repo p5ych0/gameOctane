@@ -99,8 +99,52 @@ PHP_IMAGE=cardgames-coverage:local bash scripts/check.sh
 ```
 
 The server starts PCOV before Octane boots. Each HTTP worker saves execution
-flags for `src` only. `scripts/coverage.php` merges the four worker identities
+flags for `src` only. `scripts/coverage.php` merges the background report and the four HTTP identities
 from the restart probe and fails for missing reports or absent source files.
 The normal image runs the HTTP and restart checks without instrumentation.
 Platform capacity, production authentication, real payments and non-default
 Octane coroutine settings require separate deployment tests.
+
+## Automatic background work
+
+Run `bash scripts/check.sh` to exercise the complete local setup. The runner
+starts the dedicated Compose `worker` service after the HTTP tests finish
+resetting their fixtures. The worker is a separate CLI process. Neither
+Laravel timers nor a scheduler in a package are required. The HTTP servers
+do not own a queue. No endpoint can start a sweep or choose a payment result.
+
+Every pass reads up to 50 occupied card placements, 50 pending settlements
+and 50 due transfer IDs. Waiting, running and paused tables are eligible even
+without a reservation timer. Table and match cursors wrap after the final
+batch. Each operation gets a fresh application and guarded PDO connection.
+The handlers recheck durable state under locks. The transfer worker claims a
+lease before external I/O and checks provider status on retry. Completed work
+does not depend on an in-memory acknowledgement.
+
+The demo sleeps one second after a pass. This interval is not a maximum
+deadline for a particular table. Processing time and backlog affect latency.
+Individual failures log their category and exception class and leave durable
+work available for retry. Compose allows three restart attempts on a process
+failure. A persistent failure requires operator intervention. For a larger
+host, measure the oldest outstanding job and proposed scan period under
+load. The local probe uses a single background worker.
+
+The test runner selects `timeout_after_success` for this service only. The
+demo provider records the remote effect and loses the response. The runner
+restarts the background process before it checks the provider again.
+`reports/background.json` records the outcome. A second test advances an
+active Holdem table through a real 120-second disconnect and pause. Account
+closure requires resolution of outstanding games. A temporary block leaves
+active funds reserved until the game can finish under its rules.
+
+## Statement continuation
+
+Copy both fields of the response cursor into the next request. An example is
+`GET /history/1001/balance?limit=20&afterTime=1800000000&afterSequence=42`.
+Keep all filters unchanged during traversal. For a statement, sequence
+determines the order of committed postings and time bounds filter their
+posting timestamps. Timestamps can move backwards. A delayed settlement
+keeps the original game completion time in `finished_utc` on the games route.
+Games use start time followed by sequence. For a single asset the last
+unfiltered movement shows the balance at that posting. A later concurrent
+write can change the balance before the next request.

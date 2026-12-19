@@ -33,6 +33,7 @@ $coverage = [];
 foreach (['before', 'peer_before', 'after', 'peer_after'] as $key) {
     mergeWorker($restart[$key], $coverage);
 }
+mergeWorker('background', $coverage);
 $summary = ['covered' => 0, 'executable' => 0, 'files' => []];
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator('src')) as $file) {
     if (!$file->isFile() || $file->getExtension() !== 'php') {

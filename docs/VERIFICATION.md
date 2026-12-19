@@ -2,7 +2,7 @@
 
 Two isolated Docker Compose runs used the same working trees. One ran the
 standard user image. The other added PCOV 1.0.12 using the sibling CardGames
-coverage Dockerfile. Direct Compose commands ran the prepare, HTTP, restart,
+coverage Dockerfile. Direct Compose commands ran the prepare, HTTP, restart, background,
 report and cleanup stages of `scripts/check.sh`. The host published no ports.
 
 | Check | Observed result per run |
@@ -13,8 +13,8 @@ report and cleanup stages of `scripts/check.sh`. The host published no ports.
 | Database | Fresh, guarded PostgreSQL 17 |
 | Servers | Two Swoole servers, one HTTP worker each, `enable_coroutine=false` |
 | Build | Strict Composer validation, locked install, platform and lint passed |
-| Code rules | 42 PHP files, zero violations, all 20 mutations rejected |
-| PHPUnit | 17 tests, 515 assertions, zero failures, errors or skips |
+| Code rules | 47 PHP files, zero violations, all 20 mutations rejected |
+| PHPUnit | 18 tests, 536 assertions, zero failures, errors or skips |
 | Worker reuse | 60 requests alternating three identities on one worker PID |
 | Isolation | 60 distinct request scopes and database backends, no remaining transaction |
 | Race | Two simultaneous HTTP seat claims, one success, one conflict, one reserve |
@@ -34,11 +34,46 @@ and private view. The owner sees the released seat. `RestartProbe` compares stat
 containers restart. Its private comparison data remains in the disposable
 volume, separate from the exported reports.
 
-The standard and instrumented reports are in `reports/run-gsr19oct1` and
-`reports/run-gsr19oct2`. Both have JUnit, runtime, worker-reuse and restart
+## Unattended recovery
+
+`BuyInActionsTest` changes the minimum through HTTP, checks the peer's
+actions and verifies a new entry with exactly one funded hold. A blocked
+guest removes start from the owner's HTTP view before a maintenance pass.
+
+After the standard PHPUnit run, `BackgroundProbe` adds a second match to
+the restart fixture, ends it, submits a withdrawal and saves a statement
+cursor beyond the game completion time. The first match remains active.
+The probe also seats two private guests and creates an undispatched withdrawal.
+The runner restarts both HTTP servers before starting the polling process.
+The probe observes the following effects without invoking maintenance,
+settlement or transfer dispatch for the queued work.
+
+- The first withdrawal and the delayed payout follow the cursor exactly
+  once. The statement and account both show 1590 available units and
+  1200 reserved for the first match. Game history keeps its finish time.
+- Both a revoked and an expired guest lose their seats. A waiting reservation
+  created with a clock 601 seconds behind expires automatically. Despite the
+  earlier timestamp, the statement orders its hold after the settlement.
+- The fake remote withdrawal succeeds while the local receipt is pending.
+  A second background process reconciles the status after the 30-second
+  retry interval. Two attempts produce one effect.
+- A temporary block disconnects a seated player. The active Holdem match
+  pauses after the real 120-second timeout. Its reserved funds stay intact.
+  Reactivation and HTTP reconnect resume the same match. Journal reconstruction
+  succeeds.
+
+`background.json` records these results and both process identities.
+The probes run outside PHPUnit and are excluded from the 18-test count.
+
+## Reports
+
+The standard and instrumented reports are in `reports/run-gsv19octbase` and
+`reports/run-gsv19octpcov`. Both have JUnit, runtime, worker-reuse and restart
 evidence. The latter also contains per-worker PCOV data and `coverage.json`.
-The worker reports covered 100 of 100 PCOV executable lines across all 13
-host PHP files under `src`. This raw worker measure excludes routes, bootstrap,
+Combined HTTP and background reports covered 130 of 132 executable lines
+(98.48%) across all 14 host PHP files under `src`. The two uncovered lines
+handle an unexpected job exception and its diagnostic. The fake provider
+timeout is handled inside the package, so it does not exercise that catch. This raw worker measure excludes routes, bootstrap,
 configuration, dependencies, tests and scripts. Package and PostgreSQL
 coverage are collected separately by PHPUnit. None of these figures measures
 branch coverage or establishes production readiness.

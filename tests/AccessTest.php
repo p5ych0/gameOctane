@@ -66,6 +66,9 @@ final class AccessTest extends HttpTestCase
         $this->act($this->bohdan, 'ready');
         $command = $this->envelope($this->ada, 'start');
         $this->app->players->profiles->changeStatus(new PlayerId('1002'), ProfileStatus::Blocked);
+        $owner = $this->ada->request('GET', '/items/holdem-one');
+        self::assertSame(200, $owner->status);
+        self::assertNotContains('start', $owner->data['engine']['data']['actions']);
         $before = $this->app->cards->runtime->store->find('table-holdem-one')->toArray();
         self::assertSame(409, $this->ada->request('POST', '/commands', $command)->status);
         self::assertSame($before, $this->app->cards->runtime->store->find('table-holdem-one')->toArray());

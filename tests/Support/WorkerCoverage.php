@@ -16,7 +16,11 @@ final readonly class WorkerCoverage
 {
     public function handle(RequestTerminated $event): void
     {
-        $worker = $event->app->make(WorkerIdentity::class)->id;
+        $this->save($event->app->make(WorkerIdentity::class)->id);
+    }
+
+    public function save(string $worker): void
+    {
         $report = '/workspace/Work/gameOctane/reports/pcov-' . $worker . '.json';
         stop();
         $delta = collect();

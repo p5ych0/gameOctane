@@ -67,6 +67,16 @@ services:
       interval: 2s
       timeout: 3s
       retries: 60
+  worker:
+    <<: *runtime
+    restart: "on-failure:3"
+    working_dir: /workspace/Work/gameOctane
+    environment:
+      <<: *environment
+      DEMO_PROVIDER_MODE: ${DEMO_PROVIDER_MODE:-success}
+    command: [php, -d, pcov.enabled=1, -d, pcov.directory=/workspace/Work/gameOctane/src, scripts/worker.php]
+    depends_on:
+      prepare: {condition: service_completed_successfully}
   tests:
     <<: *runtime
     working_dir: /workspace/Work/gameOctane
