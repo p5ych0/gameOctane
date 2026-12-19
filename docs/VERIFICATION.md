@@ -14,7 +14,7 @@ report and cleanup stages of `scripts/check.sh`. The host published no ports.
 | Servers | Two Swoole servers, one HTTP worker each, `enable_coroutine=false` |
 | Build | Strict Composer validation, locked install, platform and lint passed |
 | Code rules | 42 PHP files, zero violations, all 20 mutations rejected |
-| PHPUnit | 16 tests, 503 assertions, zero failures, errors or skips |
+| PHPUnit | 17 tests, 515 assertions, zero failures, errors or skips |
 | Worker reuse | 60 requests alternating three identities on one worker PID |
 | Isolation | 60 distinct request scopes and database backends, no remaining transaction |
 | Race | Two simultaneous HTTP seat claims, one success, one conflict, one reserve |
@@ -27,12 +27,15 @@ covers failed requests, boolean coercion, overflow, invalid room ranges and comm
 controller identity and safe retries. `GameFlowTest`, `AccessTest` and
 `ConcurrencyTest` exercise exact settlement, withdrawal, replay, two tables,
 private hands, controller replacement, blocked profiles, other engines and
-simultaneous requests. `RestartProbe` compares state after both real server
+simultaneous requests. After a guest joins a private table on the peer,
+`AccessTest` revokes the invitation through HTTP and runs the maintenance
+job directly. Both servers hide the listing and reject the saved join command
+and private view. The owner sees the released seat. `RestartProbe` compares state after both real server
 containers restart. Its private comparison data remains in the disposable
 volume, separate from the exported reports.
 
-The standard and instrumented reports are in `reports/run-gsendrestart` and
-`reports/run-gsendpcov`. Both have JUnit, runtime, worker-reuse and restart
+The standard and instrumented reports are in `reports/run-gsr19oct1` and
+`reports/run-gsr19oct2`. Both have JUnit, runtime, worker-reuse and restart
 evidence. The latter also contains per-worker PCOV data and `coverage.json`.
 The worker reports covered 100 of 100 PCOV executable lines across all 13
 host PHP files under `src`. This raw worker measure excludes routes, bootstrap,
