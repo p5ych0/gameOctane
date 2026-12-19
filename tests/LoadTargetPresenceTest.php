@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace P5ych0\GameOctane\Tests;
+
+use P5ych0\GameOctane\Tests\Support\HttpTestCase;
+use P5ych0\GameOctane\Tools\LoadObservation;
+use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
+
+require_once dirname(__DIR__) . '/scripts/LoadObservation.php';
+
+final class LoadTargetPresenceTest extends HttpTestCase
+{
+    public static function changes(): array
+    {
+        $target = 'Target table identifiers';
+        $checkpoint = 'Released seat';
+        $listing = 'UPDATE pg_temp.game_tables SET listing = jsonb_set(listing, ';
+        $document = 'UPDATE pg_temp.game_tables SET document = jsonb_set(document::jsonb, ';
+
+        return [
+            'absent at baseline' => [true, 'DELETE FROM pg_temp.game_tables', $target],
+            'quoted initial capacity' => [true, $listing . "'{freeSeats}', '\"1\"')", 'Invalid initial'],
+            'missing after release' => [false, 'DELETE FROM pg_temp.game_tables', $target],
+            'same count but replaced' => [false, "UPDATE pg_temp.game_tables SET id = 'table-other'", $target],
+            'missing occupancy' => [false, "UPDATE pg_temp.game_tables SET listing = listing #- '{data,occupied}'", $checkpoint],
+            'wrong capacity' => [false, "UPDATE pg_temp.game_tables SET listing = jsonb_set(listing, '{freeSeats}', '1')", $checkpoint],
+            'quoted free count' => [false, $listing . "'{freeSeats}', '\"2\"')", $checkpoint],
+            'quoted occupancy' => [false, $listing . "'{data,occupied}', '\"0\"')", $checkpoint],
+            'different listing' => [false, $listing . "'{id}', '\"table-other\"')", $checkpoint],
+            'different checkpoint' => [false, $document . "'{id}', '\"table-other\"')", $checkpoint],
+            'changed roster capacity' => [false, $document . "'{config,allowed_players}', '[2,3]')", $checkpoint],
+            'both capacities changed' => [false, $document . "'{config,allowed_players}', '[2,3]'),
+                listing = jsonb_set(listing, '{freeSeats}', '3')", 'original table capacity'],
+            'nonempty checkpoint' => [false, $document . "'{seats}', '[1]')", $checkpoint],
+            'object instead of seats' => [false, $document . "'{seats}', '{}')", $checkpoint],
+            'reinserted participant' => [false, "INSERT INTO pg_temp.table_seats VALUES ('table-target',1,'p','p1')", $checkpoint],
+        ];
+    }
+
+    #[DataProvider('changes')]
+    public function testEveryTargetMustSurviveRelease(bool $initial, string $change, string $error): void
+    {
+        $db = $this->app->unit->connection();
+        $db->beginTransaction();
+        try {
+            $this->fixture($db);
+            if ($initial) {
+                $db->exec($change);
+                $this->expectException(RuntimeException::class);
+                $this->expectExceptionMessage($error);
+                new LoadObservation($db);
+
+                return;
+            }
+            $observer = new LoadObservation($db);
+            $db->exec("DELETE FROM pg_temp.table_seats;
+                INSERT INTO pg_temp.load_done VALUES ('table-target');
+                UPDATE pg_temp.game_tables SET document=jsonb_set(document::jsonb, '{seats}', '[]'),
+                    listing='{ \"id\": \"table-target\", \"freeSeats\": 2, \"data\": { \"occupied\": 0 } }'");
+            $observer->sample();
+            $observer->verify();
+            $db->exec($change);
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage($error);
+            $observer->verify();
+        } finally {
+            $db->rollBack();
+        }
+    }
+
+    private function fixture(PDO $db): void
+    {
+        // Shadow the application's tables only on this connection and roll back all DDL.
+        $db->exec("CREATE TEMP TABLE copies(item text, template text);
+            INSERT INTO copies VALUES ('target','late');
+            CREATE TEMP TABLE game_tables(id text, document text, listing jsonb);
+            INSERT INTO game_tables VALUES ('table-target',
+                '{ \"id\": \"table-target\", \"config\": { \"allowed_players\": [2] }, \"seats\": [1] }',
+                '{ \"id\": \"table-target\", \"freeSeats\": 1, \"data\": { \"occupied\": 1 } }');
+            CREATE TEMP TABLE table_seats(table_id text, seat_number int, player_id text, participation_id text);
+            INSERT INTO table_seats VALUES ('table-target',1,'p','p1');
+            CREATE TEMP TABLE load_done(id text)");
+    }
+}

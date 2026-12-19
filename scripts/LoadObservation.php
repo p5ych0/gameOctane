@@ -7,6 +7,8 @@ namespace P5ych0\GameOctane\Tools;
 use PDO;
 use RuntimeException;
 
+require_once __DIR__ . '/LoadTargets.php';
+
 /** Independent reader timestamps denote commit visibility, never the trigger's pre-commit event. */
 final class LoadObservation
 {
@@ -19,15 +21,15 @@ final class LoadObservation
     public function __construct(private readonly PDO $db)
     {
         $this->expected = $db->query("SELECT 'table-' || item FROM copies WHERE template='late' ORDER BY item")->fetchAll(PDO::FETCH_COLUMN);
+        sort($this->expected, SORT_STRING);
         $this->controls = $this->controlDigest();
-        $this->capacities = $db->query("SELECT id, (listing->>'freeSeats')::integer +
-            (listing->'data'->>'occupied')::integer AS capacity FROM game_tables
-            WHERE id IN (SELECT 'table-' || item FROM copies WHERE template='late')")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $this->capacities = (new LoadTargets($db))->initial($this->expected);
     }
 
     public function sample(): void
     {
-        foreach ($this->db->query('SELECT id, clock_timestamp()::text AS observed FROM load_done') as $row) {
+        $rows = $this->db->query('SELECT id, clock_timestamp()::text AS observed FROM load_done');
+        while (($row = $rows->fetch(PDO::FETCH_ASSOC)) !== false) {
             $this->observed[$row['id']] ??= $row['observed'];
         }
         $current = (int) $this->db->query('SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()')->fetchColumn();
@@ -36,21 +38,12 @@ final class LoadObservation
 
     public function verify(): void
     {
-        $remaining = $this->db->query("SELECT table_id FROM table_seats WHERE table_id IN
-            (SELECT 'table-' || item FROM copies WHERE template='late') ORDER BY table_id")->fetchAll(PDO::FETCH_COLUMN);
         $removed = array_keys($this->observed);
         sort($removed, SORT_STRING);
         self::requireComposition($this->expected, $removed);
-        if ($remaining !== [] || $this->controls !== $this->controlDigest()) {
-            throw new RuntimeException('Released seats or unaffected table state disagree with the fixture.');
-        }
-        $rows = $this->db->query("SELECT id, document::json->'seats' AS seats, listing->>'freeSeats' AS free, listing->'data'->>'occupied' AS occupied
-            FROM game_tables WHERE id IN (SELECT 'table-' || item FROM copies WHERE template='late')");
-        foreach ($rows as $row) {
-            if (json_decode($row['seats'], true, 64, JSON_THROW_ON_ERROR) !== []
-                || (int) $row['occupied'] !== 0 || (int) $row['free'] !== $this->capacities[$row['id']]) {
-                throw new RuntimeException('Released seat remains in the authoritative checkpoint.');
-            }
+        (new LoadTargets($this->db))->verifyReleased($this->capacities);
+        if ($this->controls !== $this->controlDigest()) {
+            throw new RuntimeException('Unaffected table state disagrees with the fixture.');
         }
     }
 

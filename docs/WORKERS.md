@@ -108,7 +108,13 @@ a latency guarantee or full-table simultaneous settlement performance.
 ## Remediation measurement protocol
 
 The revised load runner verifies the exact expected 120 table IDs and checks
-remaining seat rows, released checkpoints, and a streaming digest of every
+the complete set of authoritative table IDs both before and after the run.
+A deletion event cannot substitute for a missing target. Each target must
+retain its original capacity, with zero occupants and an empty seat list.
+The observer compares the checkpoint ID and maximum allowed roster size
+with the listing ID, integer counts and actual seat rows. Quoted numbers
+fail this check.
+The runner also checks remaining seat rows and a streaming digest of every
 unaffected table and participant. An equal-count, wrong-ID negative control
 is rejected. DELETE triggers are diagnostic events only: normal table saves
 also delete/reinsert seats. Their timestamps are **not commit timestamps**.
@@ -135,7 +141,10 @@ The same load command also runs `worker-stream.php`: three arrival offsets
 40 equally offered mixed cycles at 750 ms intervals with four and eight
 workers. Each mixed cycle performs normal join/ready/start/call/fold commands,
 enqueues a settlement and test top-up, and creates an expired maintenance
-job. Each kind is checked after committed visibility, with complete expected
+job. Maintenance requires a surviving table with empty checkpoint seats
+and no indexed participants. After workers stop, the same release checks
+used for bursts compare each target with its capacity at join time.
+Each kind is checked after committed visibility, with complete expected
 counts and final ledger verification. Per-kind samples, foreground command
 latency, claim events, SQL, worker polls, starts, empty polls, oldest due age,
 observed failures and connection pressure are preserved in raw JSONL.

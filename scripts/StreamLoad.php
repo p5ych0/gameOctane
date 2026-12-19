@@ -19,9 +19,12 @@ use P5ych0\GamePlayer\Transfer\TransferRequest;
 use PDO;
 use RuntimeException;
 
+require_once __DIR__ . '/LoadTargets.php';
+
 final class StreamLoad
 {
     private array $pending = [];
+    private array $capacities = [];
     private array $samples = [];
     private array $commands = [];
     private int $connections = 0;
@@ -126,7 +129,8 @@ final class StreamLoad
         $this->transfer($s, $i);
         $late = new Scenario(new Application($this->db, new Clock(time() - 180)));
         $late->add('late-'.$i, fields: ['buyInChips' => 600, 'mode' => 'practice', 'hands' => 1]);
-        $late->act('late-'.$i, $late->second, 'join', ['seat' => 2]);
+        $joined = $late->act('late-'.$i, $late->second, 'join', ['seat' => 2]);
+        $this->capacities['table-late-'.$i] = max($joined['engine']['data']['config']['allowed_players']);
         $late->act('late-'.$i, $late->second, 'disconnect');
         $this->enqueue('maintenance', 'table-late-'.$i);
         $this->commands[] = ['cycle' => $i, 'foreground_ms' => 1000 * (microtime(true) - $begin)];
@@ -168,7 +172,8 @@ final class StreamLoad
     private function complete(array $job): bool
     {
         $query = match ($job['kind']) {
-            'maintenance' => 'SELECT NOT EXISTS(SELECT 1 FROM table_seats WHERE table_id=?)',
+            'maintenance' => "SELECT document::jsonb->'seats' = '[]'::jsonb
+                AND NOT EXISTS(SELECT 1 FROM table_seats WHERE table_id=t.id) FROM game_tables t WHERE t.id=?",
             'settlement' => 'SELECT complete FROM settlement_jobs WHERE match_id=?',
             'transfer' => "SELECT (document::json->>'complete')::boolean FROM player_records WHERE kind='outbox' AND id=?",
         };
@@ -197,6 +202,9 @@ final class StreamLoad
 
     private function verify(Scenario $s, int $cycles): void
     {
+        if ($cycles > 0) {
+            (new LoadTargets($this->db))->verifyReleased($this->capacities);
+        }
         (new LedgerAudit($s->app->players->store))->verify();
         $count = $this->db->query("SELECT count(*) FROM settlement_jobs WHERE complete")->fetchColumn();
         $transfers = $cycles === 0 ? 1 : $cycles;
