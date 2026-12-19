@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace P5ych0\GameOctane\Http;
 
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 use P5ych0\GameIntegration\Application;
 use P5ych0\GameIntegration\Command\CommandEnvelope;
 use P5ych0\GameIntegration\Command\CommandKind;
@@ -15,11 +13,9 @@ use P5ych0\GamePlayer\Profile\PlayerContext;
 
 final readonly class Commands
 {
-    public function execute(Request $request, Application $app, PlayerContext $actor): JsonResponse
+    public function execute(Application $app, PlayerContext $actor, CommandRequest $request): JsonResponse
     {
-        $data = $request->validate(['id' => 'required|string', 'target' => 'required|string', 'kind' => ['required', Rule::enum(CommandKind::class)],
-            'roomRevision' => 'nullable|integer|min:0', 'itemRevision' => 'nullable|integer|min:0',
-            'engineRevision' => 'nullable|integer|min:0', 'sessionId' => 'nullable|string', 'arguments' => 'present|array']);
+        $data = $request->validated();
         $command = new CommandEnvelope(new OperationId($data['id']), $data['target'], CommandKind::from($data['kind']),
             $this->revision($data, 'roomRevision'), $this->revision($data, 'itemRevision'),
             $this->revision($data, 'engineRevision'),

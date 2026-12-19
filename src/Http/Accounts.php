@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace P5ych0\GameOctane\Http;
 
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use P5ych0\GameIntegration\Application;
 use P5ych0\GamePlayer\Funds\AssetId;
 use P5ych0\GamePlayer\Funds\Assets;
@@ -24,7 +23,7 @@ final readonly class Accounts
             'balance' => $app->players->funds->balance($actor->player, new AssetId('CHIP'))->toArray()]);
     }
 
-    public function history(Application $app, PlayerContext $actor, string $player, string $kind): JsonResponse
+    public function history(Application $app, PlayerContext $actor, HistoryRequest $request, string $player, string $kind): JsonResponse
     {
         if ($actor->player->value !== $player) {
             throw new AccessDeniedHttpException();
@@ -35,12 +34,12 @@ final readonly class Accounts
             default => throw new NotFoundHttpException(),
         };
 
-        return new JsonResponse($history->page($actor, new PlayerId($player))->toArray());
+        return new JsonResponse($history->page($actor, new PlayerId($player), $request->filters())->toArray());
     }
 
-    public function withdraw(Request $request, Application $app, PlayerContext $actor): JsonResponse
+    public function withdraw(Application $app, PlayerContext $actor, WithdrawalRequest $request): JsonResponse
     {
-        $data = $request->validate(['id' => 'required|string', 'chips' => 'required|integer|min:1']);
+        $data = $request->validated();
         $transfer = new TransferRequest(new OperationId($data['id']), $actor->player,
             (new Assets())->whole(new AssetId('CHIP'), (int) $data['chips']), $app->players->provider->id());
         $app->players->funds->withdraw($transfer, $app->players->provider);

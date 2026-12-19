@@ -36,7 +36,7 @@ For a different local CardDeck location:
 CARDDECK_SOURCE=/absolute/path/to/carddeck bash scripts/check.sh
 ```
 
-`PHP_IMAGE`, `CARDGAMES_SOURCE`, `GAMEPLAYER_SOURCE` and `GAMELOBBY_SOURCE` can also override local sources. The runner installs clean copies, validates Composer/platform requirements, runs lint, the 300/40 budget/import/state checks, checker mutation controls and PHPUnit, then restarts the actual server and verifies recovery. No host PHP or local vendor tree is required.
+`PHP_IMAGE`, `CARDGAMES_SOURCE`, `GAMEPLAYER_SOURCE` and `GAMELOBBY_SOURCE` can also override local sources. The runner installs clean copies, validates Composer/platform requirements, runs lint, the 300/40 budget/import/state checks, checker mutation controls and PHPUnit, then restarts both servers and verifies recovery. No host PHP or local vendor tree is required.
 
 Each run creates a unique Compose project, an empty guarded PostgreSQL database and random fixture credentials. Two independent Octane servers run one HTTP worker each. There are no published host ports. The application and tests run as the caller's non-root UID. Source mounts are read-only. The baseline SQL schema initializes only the disposable empty database; no migrations are used. The exit trap removes this run's containers, network and volume and retains only diagnostic reports under `reports/run-*`.
 
@@ -56,6 +56,7 @@ All endpoints except `/health` require a fixture bearer token. Tests in `tests/S
 | --- | --- |
 | `GET /health` | Readiness |
 | `GET /me` | Current verified player and own balance |
+| `GET /items` | Page of visible public placements |
 | `GET /items/{id}` | Authorized table or other-engine projection |
 | `GET /rooms/{id}` | Authorized room projection |
 | `POST /commands` | Typed, revision-bound, idempotent domain command |
@@ -63,12 +64,43 @@ All endpoints except `/health` require a fixture bearer token. Tests in `tests/S
 | `GET /history/{player}/balance` | Own balance history |
 | `POST /withdrawals` | Exact whole-chip withdrawal using the test provider |
 
+For `GET /items`, use `limit` (1 to 100, default 20) and `after` (last returned
+item ID). Optional filters are `room`, `engine`, `profile`, `available` (0 or 1),
+`freeSeats` and the pair `entryAmount` and `entryUnit` (`whole_chips` or
+`half_chips`). Keep the same filters between pages. For example,
+`GET /items?engine=cards&profile=holdem&limit=1` returns a public placement.
+Request the item by ID for an authorized view of the hand and permitted actions.
+
+Both personal history routes accept `limit` (1 to 1000, default 50),
+`from`, `until`, `type`, `engine`, `match`, `profile` and `asset`. Continue
+with both `afterTime` and `afterSequence` from the response's `next.timestamp`
+and `next.sequence`. A null `next` ends the traversal. Another player's
+cursor never grants access to their data.
+
+The host accepts integers and integer strings for withdrawal amounts and
+revisions. Booleans, fractional amounts and values that exceed exact CHIP
+precision are rejected. The integration gateway checks the command shape
+before passing its fields to typed authorization and dispatch methods.
+
 Inside the isolated network a command request has `id`, `target`, `kind`, `roomRevision`, `itemRevision`, `engineRevision`, `sessionId` and `arguments`. For example, an engine action uses `kind=engine`, `target=holdem-one` and `arguments={"instanceId":"table-holdem-one","action":"join","arguments":{"seat":2,"invite":null}}`. Use the revisions from the current view and a unique command ID; retry an unchanged request with its original ID. The executable tests are the complete examples.
 
 The diagnostics headers contain only worker/request/connection identities and whether a transaction remains active. Snapshots, private hands, RNG state and fixture credentials are excluded from reports. The restart probe's private checkpoint exists only in the temporary volume with mode 0600.
 
 ## Evidence and limits
 
-See `docs/VERIFICATION.md` for the observed versions, assertions and saved artifacts. The suite covers three alternating identities, request/connection isolation, validation and rollback after errors, two tables, private hands, controller replacement, inaccessible rooms, a blocked participant, other engine adapters, exact payouts, duplicate withdrawal/commands, an HTTP seat race and a real container restart.
+See `docs/VERIFICATION.md` for the observed versions, assertions and saved artifacts. The suite covers three alternating identities, request/connection isolation, validation and rollback after errors, two tables, private hands, controller replacement, inaccessible rooms, a blocked participant, other engine adapters, exact payouts, duplicate withdrawal/commands, an HTTP seat race and restarts of both servers.
 
-PCOV coverage is measured in the four package/integration suites. Client-process coverage would not measure the HTTP server, so this host does not advertise a misleading server coverage percentage. Performance/soak testing, production authentication, real payments and non-default Octane coroutine configurations remain separate deployment work.
+For optional server coverage, use a local PCOV image built from the same base
+and the sibling CardGames coverage Dockerfile. For example, after the CardGames
+coverage gate has built its default image, run the following command here.
+
+```bash
+PHP_IMAGE=cardgames-coverage:local bash scripts/check.sh
+```
+
+The server starts PCOV before Octane boots. Each HTTP worker saves execution
+flags for `src` only. `scripts/coverage.php` merges the four worker identities
+from the restart probe and fails for missing reports or absent source files.
+The normal image runs the HTTP and restart checks without instrumentation.
+Platform capacity, production authentication, real payments and non-default
+Octane coroutine settings require separate deployment tests.

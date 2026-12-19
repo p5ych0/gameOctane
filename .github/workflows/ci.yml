@@ -41,6 +41,14 @@ jobs:
           ref: main
           path: bonus-manager/packages/p5ych0/carddeck
           persist-credentials: false
+      - name: Record checked source revisions
+        shell: bash
+        run: |
+          mkdir -p gameOctane/reports
+          for source in cardgames gamePlayer gameLobby gameOctane bonus-manager/packages/p5ych0/carddeck; do
+            revision=$(git -C "$source" rev-parse --verify HEAD)
+            printf '%s  %s\n' "$revision" "$source"
+          done > gameOctane/reports/revisions.txt
       - name: Octane HTTP and restart
         working-directory: gameOctane
         run: |

@@ -15,7 +15,9 @@ mkdir -p reports
 report=$(mktemp -d "$PWD/reports/run-XXXXXXXX")
 cleanup() {
     docker compose logs --no-color app peer > "$report/server.log" 2>&1 || true
-    docker cp "${COMPOSE_PROJECT_NAME}-tests-run:/workspace/Work/gameOctane/reports/." "$report/" >/dev/null 2>&1 || true
+    if [[ ! -s "$report/restart.json" ]]; then
+        docker compose cp app:/workspace/Work/gameOctane/reports/. "$report/" >/dev/null 2>&1 || true
+    fi
     docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -23,8 +25,10 @@ if ! docker compose up -d --wait app peer; then
     docker compose logs --no-color prepare app peer
     exit 1
 fi
-docker compose run --name "${COMPOSE_PROJECT_NAME}-tests-run" --no-deps -T tests
+docker compose run --rm --no-deps -T tests
 docker compose run --rm --no-deps -T tests php scripts/restart.php prepare
-docker compose restart app
+docker compose restart app peer
 docker compose run --rm --no-deps -T tests php scripts/restart.php verify
+docker compose run --rm --no-deps -T tests php scripts/coverage.php
+docker compose cp app:/workspace/Work/gameOctane/reports/. "$report/"
 printf 'Octane HTTP reports: %s\n' "$report"

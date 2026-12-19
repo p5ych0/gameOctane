@@ -1,39 +1,46 @@
-# Real Octane verification - 2026-12-18
+# Octane verification on 19 December 2026
 
-Executed `CARDDECK_SOURCE=/home/ck/Work/bonus-manager/packages/p5ych0/carddeck bash scripts/check.sh` against clean source copies. The final run passed and removed its disposable infrastructure. Re-run the command to deploy and verify again; no public server is left running.
+Two isolated Docker Compose runs used the same working trees. One ran the
+standard user image. The other added PCOV 1.0.12 using the sibling CardGames
+coverage Dockerfile. Direct Compose commands ran the prepare, HTTP, restart,
+report and cleanup stages of `scripts/check.sh`. The host published no ports.
 
-| Check | Observed result |
+| Check | Observed result per run |
 | --- | --- |
-| User image | `p5ych0/php-cli:8.5.11-zts-alpine-20260930` |
+| Base image | `p5ych0/php-cli:8.5.11-zts-alpine-20260930` |
 | PHP / Swoole | 8.5.11 / 6.2.3 |
 | Laravel / Octane | 13.48.0 / 2.28.0 |
-| Database | Isolated PostgreSQL 17, no published ports |
-| HTTP topology | Two actual Swoole servers, one HTTP worker each |
-| HTTP coroutine setting | Octane default `enable_coroutine=false` |
-| Composer | Strict validation, clean locked install and platform checks passed |
-| PHP quality | Lint and 33 checked PHP files, zero violations; all 20 checker mutations rejected |
-| Real HTTP suite | 9 tests, 428 assertions, zero failures/errors/skips |
-| Same-worker reuse | 60 requests, 3 alternating authenticated players, one worker identity/PID |
-| Request isolation | 60 distinct request scopes and 60 distinct PostgreSQL backends; no leftover active transaction |
-| Concurrency | Simultaneous HTTP seat claims to separate workers yield one accepted command and one conflict; one reserve |
-| Restart | Container restarted; worker identity changed; exact saved private state/RNG and authorized view unchanged; next legal move succeeded |
+| Database | Fresh, guarded PostgreSQL 17 |
+| Servers | Two Swoole servers, one HTTP worker each, `enable_coroutine=false` |
+| Build | Strict Composer validation, locked install, platform and lint passed |
+| Code rules | 42 PHP files, zero violations, all 20 mutations rejected |
+| PHPUnit | 16 tests, 503 assertions, zero failures, errors or skips |
+| Worker reuse | 60 requests alternating three identities on one worker PID |
+| Isolation | 60 distinct request scopes and database backends, no remaining transaction |
+| Race | Two simultaneous HTTP seat claims, one success, one conflict, one reserve |
+| Restart | Both worker identities changed, matching authorized views, exact state and RNG, successful next move |
 
-Final local artifacts: `../reports/run-1oig5a8q/junit.xml`, `runtime.json`, `worker-reuse.json`, `restart.json` and `server.log`. The log includes expected domain refusals from negative tests; those requests return the asserted conflict/authorization status. No fixture bearer credentials or private checkpoint contents are copied into these reports.
+`ReadPageTest` checks keyset discovery, hidden rooms, personal history filters
+and continuation across servers. It also checks that a seated owner cannot
+refund exposed Holdem hands or bypass catalogue quotas. `WorkerScopeTest`
+covers failed requests, boolean coercion, overflow, invalid room ranges and command envelopes,
+controller identity and safe retries. `GameFlowTest`, `AccessTest` and
+`ConcurrencyTest` exercise exact settlement, withdrawal, replay, two tables,
+private hands, controller replacement, blocked profiles, other engines and
+simultaneous requests. `RestartProbe` compares state after both real server
+containers restart. Its private comparison data remains in the disposable
+volume, separate from the exported reports.
 
-`tests/WorkerScopeTest.php` covers context spoofing, anonymous/foreign-history refusal, rollback/error isolation and malformed command/amount validation. `tests/GameFlowTest.php` covers actual Holdem, 1495/1505-chip payouts, duplicate settlement/withdrawal, a new match at the same table, stale commands, two independent tables, authorized hands and controller replacement. `tests/AccessTest.php` checks private-room and blocked-participant rules and independent slot/roulette reference adapters. `tests/ConcurrencyTest.php` exercises the HTTP seat race. `tests/Support/RestartProbe.php` runs the restart check outside PHPUnit after the server container actually restarts.
+The standard and instrumented reports are in `reports/run-gsendrestart` and
+`reports/run-gsendpcov`. Both have JUnit, runtime, worker-reuse and restart
+evidence. The latter also contains per-worker PCOV data and `coverage.json`.
+The worker reports covered 100 of 100 PCOV executable lines across all 13
+host PHP files under `src`. This raw worker measure excludes routes, bootstrap,
+configuration, dependencies, tests and scripts. Package and PostgreSQL
+coverage are collected separately by PHPUnit. None of these figures measures
+branch coverage or establishes production readiness.
 
-The successful previous run had 8 tests/420 assertions. The final run additionally tests malformed commands, negative revisions, fractional withdrawal rejection and valid integer-string input; only the final result above is used as current evidence.
-
-The four core/integration PCOV reports remain separate. No server coverage percentage is inferred from client-process tests. This verifies the tested local deployment and bindings, not production authentication, real providers, load capacity, all Octane backends or enabling concurrent HTTP coroutines. Swoole coroutine ownership is separately exercised by the PostgreSQL integration suite.
-
-No migration, existing version change, commit or publication was performed.
-
-## Installed-directory verification
-
-After guarded installation, `bash scripts/check.sh` was also executed directly
-from `/home/ck/Work/gameOctane` with no source-path overrides and no host vendor
-directory. It passed all 9 tests / 428 assertions, the quality gates and the real
-server-restart probe. Artifacts from this confirmation are in
-`../reports/run-pGZVtckm/` (`junit.xml`, `runtime.json`, `worker-reuse.json`,
-`restart.json`, `server.log` and `runner.log`). Its disposable infrastructure was
-removed by the runner. The checked source files were hash-verified after install.
+The integration suite exercises real Swoole coroutine ownership separately.
+HTTP coroutines remain disabled. Authentication, payment and auxiliary engines
+are local fixtures. Remote CI records the checked revisions in
+`reports/revisions.txt`. No remote workflow was triggered for this local run.
