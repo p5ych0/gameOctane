@@ -8,6 +8,7 @@ use DomainException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Http\JsonResponse;
 use InvalidArgumentException;
 use P5ych0\GameOctane\Http\RequestDiagnostics;
@@ -15,6 +16,8 @@ use P5ych0\GameOctane\Http\RequestDiagnostics;
 $app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(api: dirname(__DIR__) . '/routes/api.php', apiPrefix: '')
     ->withMiddleware(static function (Middleware $middleware): void {
+        // Preserve exact command and transfer identities until validation.
+        $middleware->remove(TrimStrings::class);
         $middleware->append(RequestDiagnostics::class);
     })
     ->withExceptions(static function (Exceptions $exceptions): void {

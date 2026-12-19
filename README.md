@@ -62,7 +62,25 @@ All endpoints except `/health` require a fixture bearer token. Tests in `tests/S
 | `POST /commands` | Typed, revision-bound, idempotent domain command |
 | `GET /history/{player}/games` | Own game history |
 | `GET /history/{player}/balance` | Own balance history |
-| `POST /withdrawals` | Exact whole-chip withdrawal using the test provider |
+| `POST /withdrawals` | Exact CHIP withdrawal using the test provider |
+
+Send exactly one positive integer amount, either `chips` for whole chips
+or `units` for accounting units. Two units equal one CHIP. For a remaining
+half-chip use `{"id":"last-half","units":1}`. The idempotency key binds
+the normalized amount, so `chips=1` and `units=2` represent the same
+withdrawal when retried under the same ID. A blocked or closed profile
+cannot initiate or replay a withdrawal over HTTP. The trusted worker
+continues resolving previously authorized intents.
+
+Use 1 to 128 bytes of printable UTF-8 for command and withdrawal IDs.
+The host preserves the submitted bytes through validation. Leading or
+trailing whitespace, ASCII controls and oversized identifiers return 422
+before an intent or command is created. For example, 64 Cyrillic letters
+of two bytes each fit the limit. Retry a withdrawal with its original ID
+and amount across servers. A changed amount under the same ID returns 409.
+The local demo provider uses the exact operation ID as its reference.
+After a lost response the worker checks the durable result and preserves
+the hold until the outcome is known.
 
 For `GET /items`, use `limit` (1 to 100, default 20) and `after` (last returned
 item ID). Optional filters are `room`, `engine`, `profile`, `available` (0 or 1),
@@ -70,6 +88,13 @@ item ID). Optional filters are `room`, `engine`, `profile`, `available` (0 or 1)
 `half_chips`). Keep the same filters between pages. For example,
 `GET /items?engine=cards&profile=holdem&limit=1` returns a public placement.
 Request the item by ID for an authorized view of the hand and permitted actions.
+
+Refresh `GET /items/{id}` after a room change. The card detail field
+`engine.data.actions` reflects the authenticated controller. During a
+room pause it omits `join`, `ready`, `unready` and `start` while preserving
+permitted exit and play actions. A stale command can still be refused with
+409. A stored receipt describes its original result. A fresh item read
+shows current authority and terms.
 
 Both personal history routes accept `limit` (1 to 1000, default 50),
 `from`, `until`, `type`, `engine`, `match`, `profile` and `asset`. Continue
@@ -113,21 +138,18 @@ resetting their fixtures. The worker is a separate CLI process. Neither
 Laravel timers nor a scheduler in a package are required. The HTTP servers
 do not own a queue. No endpoint can start a sweep or choose a payment result.
 
-Every pass reads up to 50 occupied card placements, 50 pending settlements
-and 50 due transfer IDs. Waiting, running and paused tables are eligible even
-without a reservation timer. Table and match cursors wrap after the final
-batch. Each operation gets a fresh application and guarded PDO connection.
-The handlers recheck durable state under locks. The transfer worker claims a
-lease before external I/O and checks provider status on retry. Completed work
-does not depend on an in-memory acknowledgement.
+The host claims up to eight due IDs per kind using the PostgreSQL schedule.
+Each pass gives maintenance, settlement and delivery a turn. The loop only
+sleeps for one second when nothing was due. Each job owns a new application,
+guarded PDO connection and transaction scope. The scheduler commits before
+any handler runs. The transfer outbox owns provider retries and checks status
+after an uncertain result.
 
-The demo sleeps one second after a pass. This interval is not a maximum
-deadline for a particular table. Processing time and backlog affect latency.
-Individual failures log their category and exception class and leave durable
-work available for retry. Compose allows three restart attempts on a process
-failure. A persistent failure requires operator intervention. For a larger
-host, measure the oldest outstanding job and proposed scan period under
-load. The local probe uses a single background worker.
+A failed job logs its kind and exception class, then backs off independently.
+Compose allows three restart attempts after process failure. Monitor the
+age of ready work and sustained failure counts. Run `bash scripts/check.sh load`
+for the disposable multi-process benchmark. See [worker operations](docs/WORKERS.md)
+for deadlines, lease recovery, scaling and measurement limits.
 
 The test runner selects `timeout_after_success` for this service only. The
 demo provider records the remote effect and loses the response. The runner

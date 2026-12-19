@@ -7,7 +7,6 @@ namespace P5ych0\GameOctane\Http;
 use Illuminate\Http\JsonResponse;
 use P5ych0\GameIntegration\Application;
 use P5ych0\GamePlayer\Funds\AssetId;
-use P5ych0\GamePlayer\Funds\Assets;
 use P5ych0\GamePlayer\Identity\OperationId;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\PlayerContext;
@@ -39,11 +38,16 @@ final readonly class Accounts
 
     public function withdraw(Application $app, PlayerContext $actor, WithdrawalRequest $request): JsonResponse
     {
-        $data = $request->validated();
-        $transfer = new TransferRequest(new OperationId($data['id']), $actor->player,
-            (new Assets())->whole(new AssetId('CHIP'), (int) $data['chips']), $app->players->provider->id());
-        $app->players->funds->withdraw($transfer, $app->players->provider);
+        $players = $app->players;
+        $transfer = new TransferRequest(new OperationId($request->validated('id')), $actor->player, $request->amount(), $players->provider->id());
+        $app->unit->run(function () use ($players, $actor, $transfer): void {
+            $players->funds->withdraw($transfer, $players->provider);
+            // Pin authority on replays too, after the account and operation locks.
+            $players->access->requireCurrent($players->access->current($actor));
+        });
+        $receipt = $players->worker->dispatch($transfer->id);
+        $players->profiles->get($actor->player)->requireActive();
 
-        return new JsonResponse($app->players->worker->dispatch($transfer->id)->toArray());
+        return new JsonResponse($receipt->toArray());
     }
 }

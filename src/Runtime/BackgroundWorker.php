@@ -9,80 +9,52 @@ use P5ych0\GameIntegration\Command\TableMaintenance;
 use P5ych0\GameIntegration\Player\ProviderMode;
 use P5ych0\GameIntegration\Storage\Connection;
 use P5ych0\GameIntegration\Storage\PgCatalogStore;
+use P5ych0\GameIntegration\Storage\PgUnit;
+use P5ych0\GameIntegration\Storage\WorkSchedule;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Storage\CatalogRepository;
-use P5ych0\GamePlayer\Transfer\TransferOutbox;
-use PDO;
+use P5ych0\GamePlayer\Identity\OperationId;
 use Throwable;
 
-/** Only scan positions survive a poll. Each job rechecks its durable state under its own locks. */
-final class BackgroundWorker
+final readonly class BackgroundWorker
 {
-    private const int BATCH = 50;
-    private string $afterItem = '';
-    private string $afterMatch = '';
-
-    public function __construct(private readonly ProviderMode $providerMode)
+    public function __construct(private ProviderMode $providerMode)
     {
     }
 
-    public function poll(): void
+    public function poll(): int
     {
-        $scan = $this->application();
-        $pdo = $scan->unit->connection();
-        $tables = $this->page($pdo, <<<'SQL'
-            SELECT c.id FROM catalog_records c
-            JOIN game_tables t ON t.id = c.instance_id
-            WHERE c.kind = 'item' AND c.engine_id = 'cards' AND c.status <> 'removed'
-              AND t.status IN ('waiting', 'running', 'paused')
-              AND EXISTS (SELECT 1 FROM table_seats s WHERE s.table_id = t.id)
-              AND c.id COLLATE "C" > ?
-            ORDER BY c.id COLLATE "C" LIMIT ?
-            SQL, $this->afterItem);
-        foreach ($tables as $item) {
-            $this->attempt('maintenance', static function (Application $job) use ($item): void {
-                $catalog = new CatalogRepository(new PgCatalogStore($job->unit));
-                (new TableMaintenance($job->cards->runtime, $catalog))->expire(new ItemId($item));
-            });
+        $schedule = new WorkSchedule(new PgUnit((new Connection())->open()));
+        $count = 0;
+        foreach (['maintenance', 'settlement', 'transfer'] as $kind) {
+            foreach ($schedule->claim($kind) as $work) {
+                ++$count;
+                try {
+                    $this->process($work);
+                } catch (Throwable $failure) {
+                    fprintf(STDERR, "Background %s failed (%s). Scheduling retry.\n", $kind, $failure::class);
+                    $schedule->failed($work);
+                }
+            }
         }
-        $matches = $this->page($pdo, <<<'SQL'
-            SELECT match_id FROM settlement_jobs
-            WHERE NOT complete AND match_id > ? ORDER BY match_id LIMIT ?
-            SQL, $this->afterMatch);
-        foreach ($matches as $match) {
-            $this->attempt('settlement', static fn (Application $job): array => $job->settlements->run($match));
-        }
-        $outbox = new TransferOutbox($scan->players->store, $scan->clock);
-        foreach ($outbox->due(self::BATCH) as $id) {
-            $this->attempt('transfer', static function (Application $job) use ($id): void {
-                $job->players->worker->dispatch($id);
-            });
-        }
+
+        return $count;
     }
 
-    private function application(): Application
+    private function process(array $work): void
     {
-        // PgUnit verifies the isolated run identity on each connection.
-        return new Application((new Connection())->open(), providerMode: $this->providerMode);
-    }
-
-    private function page(PDO $pdo, string $sql, string &$cursor): array
-    {
-        $statement = $pdo->prepare($sql);
-        $statement->execute([$cursor, self::BATCH]);
-        $ids = $statement->fetchAll(PDO::FETCH_COLUMN);
-        $cursor = count($ids) === self::BATCH ? $ids[array_key_last($ids)] : '';
-
-        return $ids;
-    }
-
-    private function attempt(string $kind, callable $handle): void
-    {
-        try {
-            $handle($this->application());
-        } catch (Throwable $failure) {
-            // A failed job remains durable. Keep serving other jobs without logging private payloads.
-            fprintf(STDERR, "Background %s failed (%s). Retrying on the next sweep.\n", $kind, $failure::class);
+        $job = new Application((new Connection())->open(), providerMode: $this->providerMode);
+        $id = $work['subject'];
+        if ($work['kind'] === 'transfer') {
+            $job->players->worker->dispatch(new OperationId($id));
+        } elseif ($work['kind'] === 'settlement') {
+            $job->settlements->run($id);
+        } else {
+            $schedule = new WorkSchedule($job->unit);
+            $catalog = new CatalogRepository(new PgCatalogStore($job->unit));
+            $startedAt = $job->clock->now();
+            (new TableMaintenance($job->cards->runtime, $catalog))->expire(new ItemId($schedule->item($id)));
+            $schedule->checked($work, $startedAt);
         }
     }
 }

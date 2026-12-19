@@ -11,16 +11,26 @@ BOHDAN_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 SPECTATOR_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 REPLACEMENT_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 export CUID CGID INTEGRATION_RUN COMPOSE_PROJECT_NAME APP_KEY ADA_TOKEN BOHDAN_TOKEN SPECTATOR_TOKEN REPLACEMENT_TOKEN
+if [[ ${1:-} == load ]]; then
+    export COMPOSE_FILE=docker-compose.yml:scripts/worker-stats.yml
+fi
 mkdir -p reports
 report=$(mktemp -d "$PWD/reports/run-XXXXXXXX")
 cleanup() {
     docker compose logs --no-color app peer worker > "$report/server.log" 2>&1 || true
-    if [[ ! -s "$report/background.json" ]]; then
+    if [[ ! -s "$report/background.json" && ! -s "$report/worker-load.jsonl" ]]; then
         docker compose cp app:/workspace/Work/gameOctane/reports/. "$report/" >/dev/null 2>&1 || true
     fi
     docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+if [[ ${1:-} == load ]]; then
+    docker compose up -d --wait app
+    docker compose stop app
+    docker compose run --rm --no-deps -T tests php scripts/worker-load.php current > "$report/worker-load.jsonl"
+    printf 'Worker measurements saved in %s\n' "$report"
+    exit 0
+fi
 if ! docker compose up -d --wait app peer; then
     docker compose logs --no-color prepare app peer
     exit 1

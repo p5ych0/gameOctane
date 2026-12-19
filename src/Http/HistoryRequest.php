@@ -18,11 +18,11 @@ final class HistoryRequest extends FormRequest
             'afterSequence' => 'required_with:afterTime|integer|min:1',
             'from' => 'sometimes|integer|min:1',
             'until' => 'sometimes|integer|min:1',
-            'type' => 'sometimes|required|string|max:128',
-            'engine' => 'sometimes|required|string|max:128',
-            'match' => 'sometimes|required|string|max:128',
-            'profile' => 'sometimes|required|string|max:128',
-            'asset' => 'sometimes|required|string|max:128',
+            'type' => ['sometimes', 'required', new IdentifierInput()],
+            'engine' => ['sometimes', 'required', new IdentifierInput()],
+            'match' => ['sometimes', 'required', new IdentifierInput()],
+            'profile' => ['sometimes', 'required', new IdentifierInput()],
+            'asset' => ['sometimes', 'required', new IdentifierInput()],
         ];
     }
 

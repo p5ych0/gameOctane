@@ -21,7 +21,7 @@ use RuntimeException;
 /** Exercise the independently scheduled service with the same database as RestartProbe. */
 final readonly class BackgroundProbe
 {
-    private const string TRANSFER = 'background-withdrawal';
+    private const string TRANSFER = 'ЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖ';
     private const string CURSOR = 'storage/statement-cursor.json';
     private HttpClient $owner;
     private Application $app;
@@ -51,6 +51,8 @@ final readonly class BackgroundProbe
         file_put_contents(self::CURSOR, json_encode([$cursor, $match, $finished], JSON_THROW_ON_ERROR));
 
         $scenario->withdraw($scenario->second, 10, self::TRANSFER);
+        // An isolated malformed job must not prevent the real jobs from completing.
+        $this->app->unit->connection()->exec("INSERT INTO work_schedule(kind,subject,ready_at) VALUES ('maintenance','absent-table',0)");
         $this->invite('1002', 'BOHDAN_TOKEN', 2, 600);
         $this->invite('1003', 'SPECTATOR_TOKEN', 3, 8);
         $this->roomCommand('revoke', ['id' => 'grant-1002']);
@@ -64,8 +66,12 @@ final readonly class BackgroundProbe
             && $this->app->cards->runtime->store->find('table-preferans')->seats() === []
             && $this->outbox()['attempts'] === 1 && $this->outbox()['lease_until'] === 0, 25);
         Assert::assertFalse($this->outbox()['complete']);
+        $removed = $this->app->unit->connection()->exec("DELETE FROM work_schedule WHERE subject='absent-table' AND failures BETWEEN 1 AND 5");
+        Assert::assertSame(1, $removed);
         $remote = $this->app->players->provider->status(new OperationId(self::TRANSFER));
         Assert::assertSame(TransferStatus::Succeeded, $remote->status);
+        Assert::assertSame(128, strlen(self::TRANSFER));
+        Assert::assertSame(self::TRANSFER, $remote->providerRef);
         Assert::assertCount(1, $this->workers());
         Assert::assertSame([], $this->owner->request('GET', '/items/preferans')->data['engine']['data']['seats']);
         $this->verifyStatement();

@@ -16,10 +16,10 @@ final class ListingRequest extends FormRequest
     {
         return [
             'limit' => 'sometimes|integer|between:1,100',
-            'after' => 'sometimes|required|string|max:128',
-            'room' => 'sometimes|required|string|max:128',
-            'engine' => 'sometimes|required|string|max:128',
-            'profile' => 'sometimes|required|string|max:128',
+            'after' => ['sometimes', 'required', new IdentifierInput()],
+            'room' => ['sometimes', 'required', new IdentifierInput()],
+            'engine' => ['sometimes', 'required', new IdentifierInput()],
+            'profile' => ['sometimes', 'required', new IdentifierInput()],
             'available' => 'sometimes|boolean',
             'freeSeats' => 'sometimes|integer|min:0',
             'entryAmount' => 'required_with:entryUnit|integer|min:0',

@@ -23,9 +23,11 @@ if (file_put_contents('reports/background-workers.txt', $identity . PHP_EOL, FIL
     throw new RuntimeException('Could not record the worker identity.');
 }
 while (true) {
-    $worker->poll();
+    $processed = $worker->poll();
     if ($coverage) {
         (new WorkerCoverage())->save('background');
     }
-    sleep(1);
+    if ($processed === 0) {
+        sleep(1);
+    }
 }

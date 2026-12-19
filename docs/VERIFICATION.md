@@ -13,8 +13,8 @@ report and cleanup stages of `scripts/check.sh`. The host published no ports.
 | Database | Fresh, guarded PostgreSQL 17 |
 | Servers | Two Swoole servers, one HTTP worker each, `enable_coroutine=false` |
 | Build | Strict Composer validation, locked install, platform and lint passed |
-| Code rules | 47 PHP files, zero violations, all 20 mutations rejected |
-| PHPUnit | 18 tests, 536 assertions, zero failures, errors or skips |
+| Code rules | 53 PHP files, zero violations, all 20 mutations rejected |
+| PHPUnit | 25 tests, 669 assertions, zero failures, errors or skips |
 | Worker reuse | 60 requests alternating three identities on one worker PID |
 | Isolation | 60 distinct request scopes and database backends, no remaining transaction |
 | Race | Two simultaneous HTTP seat claims, one success, one conflict, one reserve |
@@ -63,17 +63,18 @@ settlement or transfer dispatch for the queued work.
   succeeds.
 
 `background.json` records these results and both process identities.
-The probes run outside PHPUnit and are excluded from the 18-test count.
+The probes run outside PHPUnit and are excluded from the 25-test count.
 
 ## Reports
 
-The standard and instrumented reports are in `reports/run-gsv19octbase` and
-`reports/run-gsv19octpcov`. Both have JUnit, runtime, worker-reuse and restart
+The standard and instrumented reports are in `reports/run-gss19octfinal` and
+`reports/run-gss19octpcov`. Both have JUnit, runtime, worker-reuse and restart
 evidence. The latter also contains per-worker PCOV data and `coverage.json`.
-Combined HTTP and background reports covered 130 of 132 executable lines
-(98.48%) across all 14 host PHP files under `src`. The two uncovered lines
-handle an unexpected job exception and its diagnostic. The fake provider
-timeout is handled inside the package, so it does not exercise that catch. This raw worker measure excludes routes, bootstrap,
+Combined HTTP and background reports covered 156 of 158 executable lines
+(98.73%) across all 15 host PHP files under `src`. Both uncovered lines
+are in the HTTP identifier validator. The worker exception path was
+exercised by a deliberately absent table in the disposable schedule.
+This raw worker measure excludes routes, bootstrap,
 configuration, dependencies, tests and scripts. Package and PostgreSQL
 coverage are collected separately by PHPUnit. None of these figures measures
 branch coverage or establishes production readiness.
@@ -82,3 +83,15 @@ The integration suite exercises real Swoole coroutine ownership separately.
 HTTP coroutines remain disabled. Authentication, payment and auxiliary engines
 are local fixtures. Remote CI records the checked revisions in
 `reports/revisions.txt`. No remote workflow was triggered for this local run.
+
+## Stability scenarios
+
+The HTTP tests check exact byte boundaries, whitespace, provider lookup,
+an odd accounting-unit withdrawal, mutually exclusive denominations and
+withdrawal replays after a status change. Pausing and reopening a room
+updates available actions on both servers. A separate PHPUnit case kills
+a child after it claims work and explicitly advances only the test lease.
+Two real withdrawal intents survive the crash and an unrelated malformed
+job without a duplicate posting. The autonomous restart probe uses a
+128-byte UTF-8 ID and observes successful delivery despite a deliberately
+broken maintenance job. See [worker measurements](WORKERS.md).
