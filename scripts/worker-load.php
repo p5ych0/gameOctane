@@ -15,6 +15,8 @@ use PDO;
 use RuntimeException;
 
 require getcwd() . '/vendor/autoload.php';
+require __DIR__ . '/LoadObservation.php';
+require __DIR__ . '/load-monitor.php';
 
 const BURST = 120;
 
@@ -71,13 +73,14 @@ function monitor(PDO $db, bool $baseline): void
     $db->exec(<<<'SQL'
         CREATE OR REPLACE FUNCTION load_end() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
-            INSERT INTO load_done(id) VALUES (OLD.table_id);
+            INSERT INTO load_done(id) VALUES (OLD.table_id) ON CONFLICT (id) DO NOTHING;
             RETURN NULL;
         END;
         $$;
         DROP TRIGGER IF EXISTS load_end ON table_seats;
         CREATE TRIGGER load_end AFTER DELETE ON table_seats FOR EACH ROW EXECUTE FUNCTION load_end();
         SQL);
+    claimMonitor($db);
     if (!$baseline) {
         $db->exec("TRUNCATE work_schedule;
             INSERT INTO work_schedule(kind, subject, ready_at)
@@ -103,22 +106,34 @@ function drain(int $max): void
     echo json_encode(['peak' => memory_get_peak_usage(), 'passes' => min($pass, $max)], JSON_THROW_ON_ERROR);
 }
 
-function runProcesses(int $parallel, int $limit): array
+function runProcesses(int $parallel, int $limit, LoadObservation $observer): array
 {
     $processes = [];
     for ($i = 0; $i < $parallel; ++$i) {
         $proc = proc_open([PHP_BINARY, __FILE__, 'drain', (string) $limit], [1 => ['pipe', 'w']], $pipes);
+        stream_set_blocking($pipes[1], false);
         $processes[] = [$proc, $pipes[1]];
     }
-    $reports = [];
-    foreach ($processes as [$proc, $pipe]) {
-        $output = stream_get_contents($pipe);
-        fclose($pipe);
-        if (proc_close($proc) !== 0) {
-            throw new RuntimeException('Worker exited abnormally.');
+    $reports = $buffers = [];
+    while ($processes !== []) {
+        $observer->sample();
+        foreach ($processes as $i => [$proc, $pipe]) {
+            $buffers[$i] = ($buffers[$i] ?? '') . stream_get_contents($pipe);
+            $status = proc_get_status($proc);
+            if (!$status['running']) {
+                $buffers[$i] .= stream_get_contents($pipe);
+                fclose($pipe);
+                proc_close($proc);
+                if ($status['exitcode'] !== 0) {
+                    throw new RuntimeException('Worker exited abnormally.');
+                }
+                $reports[] = json_decode($buffers[$i], true, 8, JSON_THROW_ON_ERROR);
+                unset($processes[$i]);
+            }
         }
-        $reports[] = json_decode($output, true, 8, JSON_THROW_ON_ERROR);
+        usleep(5000);
     }
+    $observer->sample();
 
     return $reports;
 }
@@ -127,11 +142,14 @@ function measure(PDO $db, int $size, int $parallel, int $limit, bool $baseline):
 {
     $db->exec('DROP TRIGGER IF EXISTS load_end ON table_seats');
     $deadline = fixtures($db, $size, $baseline);
+    $observer = new LoadObservation($db);
     $db->query('SELECT pg_stat_statements_reset()');
     $sessions = "SELECT sessions FROM pg_stat_database WHERE datname=current_database()";
     $before = $db->query($sessions)->fetchColumn();
     $start = $db->query('SELECT clock_timestamp()::text')->fetchColumn();
-    $workers = runProcesses($parallel, $limit);
+    $workers = runProcesses($parallel, $limit, $observer);
+    $observer->verify();
+    $observation = $observer->report($start);
     $latencies = $db->prepare('SELECT extract(epoch FROM (at_time - ?::timestamptz))*1000 FROM load_done ORDER BY at_time');
     $latencies->execute([$start]);
     $ms = array_map('floatval', $latencies->fetchAll(PDO::FETCH_COLUMN));
@@ -143,13 +161,25 @@ function measure(PDO $db, int $size, int $parallel, int $limit, bool $baseline):
         throw new RuntimeException('Incomplete burst of ' . count($ms));
     }
 
-    return compact('size', 'parallel', 'limit', 'workers', 'queries', 'connections', 'maxLateMs', 'ms');
+    return compact('size', 'parallel', 'limit', 'workers', 'queries', 'connections', 'maxLateMs', 'ms', 'observation');
 }
 
 if (($argv[1] ?? null) === 'drain') {
     drain((int) $argv[2]);
     exit;
 }
+if (count(['expected']) !== count(['wrong'])) {
+    throw new RuntimeException('Invalid equal-count negative control.');
+}
+try {
+    LoadObservation::requireComposition(['expected'], ['wrong']);
+    throw new RuntimeException('Negative composition control was accepted.');
+} catch (RuntimeException $failure) {
+    if (!str_starts_with($failure->getMessage(), 'Completed identifiers')) {
+        throw $failure;
+    }
+}
+fwrite(STDERR, "Equal-count wrong-composition control: legacy count accepts; exact verifier rejects.\n");
 $db = (new Connection())->open();
 (new Isolation($db))->requireCurrent();
 $baseline = ($argv[1] ?? null) === 'baseline';

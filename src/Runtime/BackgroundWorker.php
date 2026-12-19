@@ -28,9 +28,14 @@ final readonly class BackgroundWorker
         $count = 0;
         foreach (['maintenance', 'settlement', 'transfer'] as $kind) {
             foreach ($schedule->claim($kind) as $work) {
-                ++$count;
                 try {
-                    $this->process($work);
+                    $job = new Application((new Connection())->open(), providerMode: $this->providerMode);
+                    $jobSchedule = new WorkSchedule($job->unit);
+                    if (!$jobSchedule->start($work)) {
+                        continue;
+                    }
+                    ++$count;
+                    $this->process($job, $jobSchedule, $work);
                 } catch (Throwable $failure) {
                     fprintf(STDERR, "Background %s failed (%s). Scheduling retry.\n", $kind, $failure::class);
                     $schedule->failed($work);
@@ -41,16 +46,14 @@ final readonly class BackgroundWorker
         return $count;
     }
 
-    private function process(array $work): void
+    private function process(Application $job, WorkSchedule $schedule, array $work): void
     {
-        $job = new Application((new Connection())->open(), providerMode: $this->providerMode);
         $id = $work['subject'];
         if ($work['kind'] === 'transfer') {
             $job->players->worker->dispatch(new OperationId($id));
         } elseif ($work['kind'] === 'settlement') {
             $job->settlements->run($id);
         } else {
-            $schedule = new WorkSchedule($job->unit);
             $catalog = new CatalogRepository(new PgCatalogStore($job->unit));
             $startedAt = $job->clock->now();
             (new TableMaintenance($job->cards->runtime, $catalog))->expire(new ItemId($schedule->item($id)));

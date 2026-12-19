@@ -95,8 +95,11 @@ final class FinancialIdentifiersTest extends HttpTestCase
     {
         $store = $this->app->players->store;
         $before = $store->scan(RecordKind::Outbox);
+        $transfers = $store->scan(RecordKind::Transfer);
+        $reserves = $store->scan(RecordKind::Reserve);
+        $receipts = $this->app->unit->connection()->query('SELECT count(*) FROM command_receipts')->fetchColumn();
         $command = $this->envelope($this->ada, 'join', ['seat' => 2]);
-        foreach ([' trimmed', 'trimmed ', "line\nbreak", str_repeat('Ж', 64).'x', str_repeat('x', 129)] as $id) {
+        foreach (["\u{00A0}id", "id\u{00A0}", "\u{202F}id", "id\u{202F}", ' trimmed', 'trimmed ', "line\nbreak", str_repeat('Ж', 64).'x', str_repeat('x', 129)] as $id) {
             $payload = ['id' => $id, 'chips' => 1];
             $withdrawal = $this->ada->request('POST', '/withdrawals', $payload);
             self::assertSame(422, $withdrawal->status);
@@ -107,6 +110,9 @@ final class FinancialIdentifiersTest extends HttpTestCase
             self::assertArrayHasKey('id', $reply->data['errors']);
         }
         self::assertSame($before, $store->scan(RecordKind::Outbox));
+        self::assertSame($transfers, $store->scan(RecordKind::Transfer));
+        self::assertSame($reserves, $store->scan(RecordKind::Reserve));
+        self::assertSame($receipts, $this->app->unit->connection()->query('SELECT count(*) FROM command_receipts')->fetchColumn());
         self::assertSame(3000, $this->ada->request('GET', '/me')->data['balance']['available']);
     }
 }

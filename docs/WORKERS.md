@@ -89,10 +89,12 @@ for scale. PHPUnit and the restart probe exercise normal transactional
 scheduling. The load harness runs the actual worker, decoding tables and
 applying the real expiration command. A database trigger timestamps seat
 deletion in the transaction, visible to the observer only after commit.
-A unique result key rejects duplicate deletions. No real transfers occur.
+Repeated deletion events are deduplicated for observation; exact final composition
+and unaffected-state checks decide correctness. No real transfers occur.
 
-The timer starts just before spawning PHP processes. Per-job samples
-measure elapsed time to deletion, including process startup. Percentiles
+The legacy timer starts just before spawning PHP processes. Legacy per-job
+samples measure elapsed time to deletion, including process startup. See the
+remediation protocol below for the separate committed-visibility measurement. Percentiles
 use nearest ranks 60, 114 and 119 of 120. Throughput divides 120 by the
 last completion time. Maximum deadline lateness includes the deliberate
 60-second backlog and fixture construction. Queries are top-level database
@@ -103,7 +105,62 @@ is one burst per combination under concurrent local load. It measures
 recovery of a sparse overdue set. It cannot establish sustained capacity,
 a latency guarantee or full-table simultaneous settlement performance.
 
-## Measurements on 19 December 2026
+## Remediation measurement protocol
+
+The revised load runner verifies the exact expected 120 table IDs and checks
+remaining seat rows, released checkpoints, and a streaming digest of every
+unaffected table and participant. An equal-count, wrong-ID negative control
+is rejected. DELETE triggers are diagnostic events only: normal table saves
+also delete/reinsert seats. Their timestamps are **not commit timestamps**.
+The independent parent connection polls every 5 ms and records the first
+committed visibility of each event, then verifies final authoritative state.
+`ms` retains the legacy trigger-event measurement for comparison;
+`observation.samples.commit_observed_ms` is the new completion measurement.
+Its interval includes process startup and observer scheduling delays.
+
+Claim-event timestamps come from lease updates and are labeled separately;
+they are pre-commit instrumentation, not handler starts. Attempts, actual
+handler starts (worker poll results), and verified final effects are distinct.
+Peak observed connections are sampled from pg_stat_activity and are a lower
+bound on the instantaneous peak; cumulative connections are separate counters.
+SQL includes observer overhead. Memory is reported per worker.
+
+New `summary.json` percentiles use the arithmetic median for p50 (the mean
+of the two central samples for an even sample count). p95 and p99 use
+nearest rank, `ceil(p * n)`. The historical table uses ranks 60/114/119
+for its 120 samples; its p50 therefore differs from the new median convention.
+
+The same load command also runs `worker-stream.php`: three arrival offsets
+(50/250/750 ms after observing an empty poll), three repetitions each, then
+40 equally offered mixed cycles at 750 ms intervals with four and eight
+workers. Each mixed cycle performs normal join/ready/start/call/fold commands,
+enqueues a settlement and test top-up, and creates an expired maintenance
+job. Each kind is checked after committed visibility, with complete expected
+counts and final ledger verification. Per-kind samples, foreground command
+latency, claim events, SQL, worker polls, starts, empty polls, oldest due age,
+observed failures and connection pressure are preserved in raw JSONL.
+The enqueue timestamp is the parent's database timestamp after the command
+returned following commit; completion is first subsequent read of committed
+terminal state. This is an acknowledgement-to-observation measurement, not
+an exact database commit timestamp or a production latency guarantee. The
+stream observer runs between foreground command cycles; its reads pause while
+those commands execute. Completion-observation latency therefore includes
+that measured foreground pause (see the separate foreground samples).
+
+Immediately before a handler, after its per-job application is constructed,
+WorkSchedule::start atomically checks the matching token and strict
+ready_at > work_time(), then renews the 30-second scheduler lease. Expired or
+replaced tokens do not count as handler starts. checked/failed also reject
+expired or replaced tokens. Ordered claims retain deadline/subject priority.
+Each token operation locks its matching schedule row first and evaluates expiry
+in a fresh statement after any lock wait. PostgreSQL's statement clock from
+before a wait cannot authorize an already expired lease. Job construction and
+start-check failures schedule retries but do not count as handler starts;
+failures after handler entry do count.
+An already running handler can still outlive its lease: domain idempotency
+remains required. The independent 120-second outbox lease is unchanged.
+
+## Historical measurements before remediation
 
 All timings in this table are milliseconds. The final column includes
 artificial pre-ageing. The throughput column reports completions per second.

@@ -28,6 +28,7 @@ if [[ ${1:-} == load ]]; then
     docker compose up -d --wait app
     docker compose stop app
     docker compose run --rm --no-deps -T tests php scripts/worker-load.php current > "$report/worker-load.jsonl"
+    docker compose run --rm --no-deps -T tests php scripts/worker-stream.php > "$report/worker-stream.jsonl"
     printf 'Worker measurements saved in %s\n' "$report"
     exit 0
 fi
