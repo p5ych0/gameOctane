@@ -28,7 +28,9 @@ final class LoadObservation
 
     public function sample(): void
     {
-        $rows = $this->db->query('SELECT id, clock_timestamp()::text AS observed FROM load_done');
+        // Normal saves can delete and reinsert a seat in one transaction.
+        $rows = $this->db->query('SELECT t.id, clock_timestamp()::text AS observed
+            FROM load_done d JOIN game_tables t ON t.id=d.id WHERE ' . LoadTargets::RELEASED);
         while (($row = $rows->fetch(PDO::FETCH_ASSOC)) !== false) {
             $this->observed[$row['id']] ??= $row['observed'];
         }
@@ -72,7 +74,7 @@ final class LoadObservation
 
     private function controlDigest(): string
     {
-        $query = $this->db->query("SELECT t.id, t.document, t.listing::text, s.player_id, s.participation_id
+        $query = $this->db->query("SELECT t.*, row_to_json(s)::text AS seat
             FROM copies c JOIN game_tables t ON t.id='table-' || c.item
             LEFT JOIN table_seats s ON s.table_id=t.id WHERE c.template='idle' ORDER BY t.id,s.seat_number");
         $digest = hash_init('sha256');

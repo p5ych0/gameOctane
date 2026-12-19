@@ -115,11 +115,14 @@ The observer compares the checkpoint ID and maximum allowed roster size
 with the listing ID, integer counts and actual seat rows. Quoted numbers
 fail this check.
 The runner also checks remaining seat rows and a streaming digest of every
-unaffected table and participant. An equal-count, wrong-ID negative control
+unaffected table and participant, including table metadata, seat numbers
+and reservation IDs. An equal-count, wrong-ID negative control
 is rejected. DELETE triggers are diagnostic events only: normal table saves
 also delete/reinsert seats. Their timestamps are **not commit timestamps**.
 The independent parent connection polls every 5 ms and records the first
-committed visibility of each event, then verifies final authoritative state.
+committed observation of a surviving table with both an empty seat list and
+no indexed seats after a deletion event. A later check verifies the final
+authoritative state.
 `ms` retains the legacy trigger-event measurement for comparison;
 `observation.samples.commit_observed_ms` is the new completion measurement.
 Its interval includes process startup and observer scheduling delays.

@@ -10,6 +10,10 @@ use RuntimeException;
 /** Check the same target IDs in the checkpoint, listing and seat index. */
 final readonly class LoadTargets
 {
+    /** Both observers read the checkpoint and its seat index in one statement, with game_tables aliased as t. */
+    public const string RELEASED = "t.document::jsonb->'seats' = '[]'::jsonb
+        AND NOT EXISTS(SELECT 1 FROM table_seats WHERE table_id=t.id)";
+
     public function __construct(private PDO $db)
     {
     }

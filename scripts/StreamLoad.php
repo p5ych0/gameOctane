@@ -172,8 +172,7 @@ final class StreamLoad
     private function complete(array $job): bool
     {
         $query = match ($job['kind']) {
-            'maintenance' => "SELECT document::jsonb->'seats' = '[]'::jsonb
-                AND NOT EXISTS(SELECT 1 FROM table_seats WHERE table_id=t.id) FROM game_tables t WHERE t.id=?",
+            'maintenance' => 'SELECT ' . LoadTargets::RELEASED . ' FROM game_tables t WHERE t.id=?',
             'settlement' => 'SELECT complete FROM settlement_jobs WHERE match_id=?',
             'transfer' => "SELECT (document::json->>'complete')::boolean FROM player_records WHERE kind='outbox' AND id=?",
         };
