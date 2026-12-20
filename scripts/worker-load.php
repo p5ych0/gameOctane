@@ -80,8 +80,8 @@ function monitor(PDO $db, bool $baseline): void
         DROP TRIGGER IF EXISTS load_end ON table_seats;
         CREATE TRIGGER load_end AFTER DELETE ON table_seats FOR EACH ROW EXECUTE FUNCTION load_end();
         SQL);
-    claimMonitor($db);
     if (!$baseline) {
+        lifecycleMonitor($db, false);
         $db->exec("TRUNCATE work_schedule;
             INSERT INTO work_schedule(kind, subject, ready_at)
             SELECT 'maintenance','table-' || item, floor(extract(epoch FROM now()))::bigint
@@ -94,8 +94,11 @@ function monitor(PDO $db, bool $baseline): void
 function drain(int $max): void
 {
     $worker = new BackgroundWorker(ProviderMode::Success);
+    $handlers = [];
     for ($pass = 1; $pass <= $max; ++$pass) {
-        $count = $worker->poll();
+        $count = $worker->poll(static function (string $kind, string $id, float $started, float $returned) use (&$handlers): void {
+            $handlers[] = ['kind' => $kind, 'id' => $id, 'started_at' => $started, 'returned_at' => $returned];
+        });
         if ($count === 0) {
             break;
         }
@@ -103,10 +106,10 @@ function drain(int $max): void
             sleep(1);
         }
     }
-    echo json_encode(['peak' => memory_get_peak_usage(), 'passes' => min($pass, $max)], JSON_THROW_ON_ERROR);
+    echo json_encode(['handlers' => $handlers, 'peak' => memory_get_peak_usage(), 'passes' => min($pass, $max)], JSON_THROW_ON_ERROR);
 }
 
-function runProcesses(int $parallel, int $limit, LoadObservation $observer): array
+function runProcesses(int $parallel, int $limit): array
 {
     $processes = [];
     for ($i = 0; $i < $parallel; ++$i) {
@@ -116,7 +119,6 @@ function runProcesses(int $parallel, int $limit, LoadObservation $observer): arr
     }
     $reports = $buffers = [];
     while ($processes !== []) {
-        $observer->sample();
         foreach ($processes as $i => [$proc, $pipe]) {
             $buffers[$i] = ($buffers[$i] ?? '') . stream_get_contents($pipe);
             $status = proc_get_status($proc);
@@ -133,23 +135,41 @@ function runProcesses(int $parallel, int $limit, LoadObservation $observer): arr
         }
         usleep(5000);
     }
-    $observer->sample();
 
     return $reports;
 }
 
-function measure(PDO $db, int $size, int $parallel, int $limit, bool $baseline): array
+function clearMonitors(PDO $db, bool $baseline): void
 {
     $db->exec('DROP TRIGGER IF EXISTS load_end ON table_seats');
+    if (!$baseline) {
+        $db->exec('DROP TRIGGER IF EXISTS load_lifecycle ON work_schedule');
+    }
+}
+
+function measure(PDO $db, int $size, int $parallel, int $limit, bool $baseline): array
+{
+    clearMonitors($db, $baseline);
     $deadline = fixtures($db, $size, $baseline);
-    $observer = new LoadObservation($db);
+    $observer = new LoadObservation($db, $baseline && $limit === 1);
     $db->query('SELECT pg_stat_statements_reset()');
     $sessions = "SELECT sessions FROM pg_stat_database WHERE datname=current_database()";
     $before = $db->query($sessions)->fetchColumn();
+    $trace = $baseline ? null : new LoadTrace(BURST);
     $start = $db->query('SELECT clock_timestamp()::text')->fetchColumn();
-    $workers = runProcesses($parallel, $limit, $observer);
-    $observer->verify();
-    $observation = $observer->report($start);
+    $workers = runProcesses($parallel, $limit);
+    $trace?->collect();
+    $observer->sample();
+    if ($baseline && $limit === 1 && $db->query('SELECT count(*) FROM load_done')->fetchColumn() === 0) {
+        $observer->verifyUnchanged();
+    } else {
+        $observer->verify();
+    }
+    $expected = $observer->expectedIds();
+    $jobs = array_map(static fn (string $id): array => ['kind' => 'maintenance', 'id' => $id], $expected);
+    $origin = $db->prepare('SELECT extract(epoch FROM ?::timestamptz)');
+    $origin->execute([$start]);
+    $observation = $baseline ? [] : $trace->verify($db, $workers, $jobs, (float) $origin->fetchColumn()) + ['expected_ids' => $expected];
     $latencies = $db->prepare('SELECT extract(epoch FROM (at_time - ?::timestamptz))*1000 FROM load_done ORDER BY at_time');
     $latencies->execute([$start]);
     $ms = array_map('floatval', $latencies->fetchAll(PDO::FETCH_COLUMN));
@@ -182,10 +202,18 @@ try {
 fwrite(STDERR, "Equal-count wrong-composition control: legacy count accepts; exact verifier rejects.\n");
 $db = (new Connection())->open();
 (new Isolation($db))->requireCurrent();
-$baseline = ($argv[1] ?? null) === 'baseline';
-foreach ([1000, 10000, 100000] as $size) {
-    foreach ($baseline ? [1] : [1, 2, 4, 8] as $parallel) {
-        $limit = $baseline ? ($size === 100000 ? 1 : intdiv($size, 50)) : BURST;
-        echo json_encode(measure($db, $size, $parallel, $limit, $baseline), JSON_THROW_ON_ERROR) . PHP_EOL;
+if (($argv[1] ?? null) === 'baseline') {
+    foreach ([1000, 10000, 100000] as $size) {
+        $limit = $size === 100000 ? 1 : intdiv($size, 50);
+        echo json_encode(measure($db, $size, 1, $limit, true), JSON_THROW_ON_ERROR) . PHP_EOL;
+    }
+    exit;
+}
+$orders = [[1, 2, 4, 8], [8, 4, 2, 1], [2, 8, 1, 4]];
+foreach ($orders as $repeat => $order) {
+    foreach ([1000, 10000, 100000] as $size) {
+        foreach ($order as $parallel) {
+            echo json_encode(['repeat' => $repeat] + measure($db, $size, $parallel, BURST, false), JSON_THROW_ON_ERROR) . PHP_EOL;
+        }
     }
 }

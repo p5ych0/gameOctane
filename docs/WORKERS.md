@@ -71,14 +71,14 @@ FROM work_schedule WHERE ready_at <= work_time() GROUP BY kind;
 ## Reproduction
 
 Run `bash scripts/check.sh load`. The optional Compose override enables
-PostgreSQL's bundled pg_stat_statements only on this isolated benchmark.
+PostgreSQL's bundled pg_stat_statements and track_commit_timestamp only for this isolated benchmark.
 The script stops the server after preparation and runs independent PHP CLI
 processes. Results go to `reports/run-*/worker-load.jsonl`. For comparison,
 use an isolated checkout of gameOctane 8af6537, gameLobby dedd9b9,
 gamePlayer bc5b97a, CardGames a0116ce and CardDeck 81a9298. Copy only
-the new load harness, stats override and runner to that host copy and
+the burst harness and stats override to that host copy and
 replace `worker-load.php current` with `worker-load.php baseline` in
-the copied runner. Baseline mode measures 20 and 200 full passes and one
+the runner. Stop after the burst script on the historical host. Baseline mode measures 20 and 200 full passes and one
 100000-table pass. Allow several minutes for the original scanning worker.
 
 Each size uses cloned practice tables with one distinct participant per
@@ -100,8 +100,8 @@ last completion time. Maximum deadline lateness includes the deliberate
 60-second backlog and fixture construction. Queries are top-level database
 calls including transaction control and measurement probes. Session counts
 include connection health checks. Peak PHP memory is per child as reported
-by memory_get_peak_usage, excluding the parent and database. The experiment
-is one burst per combination under concurrent local load. It measures
+by memory_get_peak_usage, excluding the parent and database. The historical experiment
+used one burst per combination under concurrent local load. It measures
 recovery of a sparse overdue set. It cannot establish sustained capacity,
 a latency guarantee or full-table simultaneous settlement performance.
 
@@ -119,45 +119,71 @@ unaffected table and participant, including table metadata, seat numbers
 and reservation IDs. An equal-count, wrong-ID negative control
 is rejected. DELETE triggers are diagnostic events only: normal table saves
 also delete/reinsert seats. Their timestamps are **not commit timestamps**.
-The independent parent connection polls every 5 ms and records the first
-committed observation of a surviving table with both an empty seat list and
-no indexed seats after a deletion event. A later check verifies the final
-authoritative state.
-`ms` retains the legacy trigger-event measurement for comparison;
-`observation.samples.commit_observed_ms` is the new completion measurement.
-Its interval includes process startup and observer scheduling delays.
+A separate PHP process samples committed results on its own connection.
+The parent waits for the observer to be ready before starting workers. Its
+final verification also checks the legacy seat deletion evidence. For the
+historical one-pass control, zero progress requires an unchanged digest of
+both the targets and controls. Current bursts must always finish all 120 jobs.
 
-Claim-event timestamps come from lease updates and are labeled separately;
-they are pre-commit instrumentation, not handler starts. Attempts, actual
-handler starts (worker poll results), and verified final effects are distinct.
-Peak observed connections are sampled from pg_stat_activity and are a lower
-bound on the instantaneous peak; cumulative connections are separate counters.
-SQL includes observer overhead. Memory is reported per worker.
+Run three rounds over 1,000, 10,000 and 100,000 tables. Worker order varies
+by round. The second output, `worker-stream.jsonl`, compares the normal
+one-second idle sleep to LISTEN/NOTIFY with a one-second polling fallback
+in the load harness only. Each worker must first report an empty poll.
+Each mode has three repetitions at 50, 250 and 750 ms after idle, plus
+40 mixed cycles at 750 ms intervals with four and eight workers per round.
+A separate silent control suppresses notifications while the listener is
+active. The notification count records actual wake-ups. Each listener
+uses a persistent session in the experiment. A single notification can
+wake every listener, increasing empty claims and PostgreSQL sessions.
+The service keeps its normal idle sleep and durable polling. This experiment
+does not implement a production listener or reconnect strategy.
 
-New `summary.json` percentiles use the arithmetic median for p50 (the mean
-of the two central samples for an even sample count). p95 and p99 use
-nearest rank, `ceil(p * n)`. The historical table uses ranks 60/114/119
-for its 120 samples; its p50 therefore differs from the new median convention.
+Each mixed cycle uses the normal join, ready, start, call and fold commands,
+a settlement, a test top-up and overdue maintenance. The harness compares
+the exact (kind, subject) sets at enqueue, claim, successful handler return
+and committed observation. Duplicates fail the successful fixture. It
+checks provider IDs, individual postings, restored transfer consistency,
+ledger balances for each player, zero holds, the completed settlements,
+empty rosters, table capacities and an empty schedule. Fault and restart
+tests separately exercise retries and uncertain provider outcomes.
 
-The same load command also runs `worker-stream.php`: three arrival offsets
-(50/250/750 ms after observing an empty poll), three repetitions each, then
-40 equally offered mixed cycles at 750 ms intervals with four and eight
-workers. Each mixed cycle performs normal join/ready/start/call/fold commands,
-enqueues a settlement and test top-up, and creates an expired maintenance
-job. Maintenance requires a surviving table with empty checkpoint seats
-and no indexed participants. After workers stop, the same release checks
-used for bursts compare each target with its capacity at join time.
-Each kind is checked after committed visibility, with complete expected
-counts and final ledger verification. Per-kind samples, foreground command
-latency, claim events, SQL, worker polls, starts, empty polls, oldest due age,
-observed failures and connection pressure are preserved in raw JSONL.
-The enqueue timestamp is the parent's database timestamp after the command
-returned following commit; completion is first subsequent read of committed
-terminal state. This is an acknowledgement-to-observation measurement, not
-an exact database commit timestamp or a production latency guarantee. The
-stream observer runs between foreground command cycles; its reads pause while
-those commands execute. Completion-observation latency therefore includes
-that measured foreground pause (see the separate foreground samples).
+### Reading a trace
+
+The burst stores the sampler result under `observation`. The stream stores
+it at the top level. Each poll has monotonic start and end nanoseconds,
+client SQL time in microseconds (execute plus fetch), and a database
+statement timestamp. Subtract consecutive starts for the real interval.
+The 5,000 microsecond sleep follows each poll. It is a requested pause.
+Peak connections sampled from pg_stat_activity are a lower bound. The
+cumulative sessions and top-level SQL totals include instrumentation,
+health checks and verification. Memory peaks are per PHP process.
+
+Each successful sample retains epoch seconds for all phases. The disposable
+containers share a clock. The runner rejects missing or reversed timestamps.
+Commit timestamps come from the inserting transaction of each event row
+using `pg_xact_commit_timestamp(xmin)`. The transaction deleting the schedule
+row also commits the domain effect for these fixtures.
+
+| Field | Boundary |
+| --- | --- |
+| command_at, created_at, enqueued_at | Producer transaction start, due-schedule trigger, enqueue commit |
+| claimed_at, assigned_at | Lease update trigger and claim commit |
+| started_at, returned_at | Worker entry to and successful return from the handler |
+| effect_at, committed_at | Schedule deletion trigger and result commit |
+| observed_at | First positive SQL observation of committed terminal state |
+
+For the stream, the latency origin is enqueue commit. For the burst, it is
+the timestamp immediately before starting workers, excluding preparation.
+`queue_ms` always starts at enqueue commit and therefore includes fixture
+analysis and control checks in the burst. Use `assignment_ms` for comparisons
+from the common origin. Add dispatch, handler entry to commit and observer
+delay to get `commit_observed_ms`. The full `handler_ms` can overlap the
+observer delay because releasing a transfer lease follows the business
+commit. The legacy burst `ms` array records pre-commit trigger time only.
+For percentile comparisons report the sample count and convention. Stream
+duration includes collecting the observer report and excludes worker shutdown.
+These local tests measure a sparse burst and a fixed offered load, with no
+production service-level guarantee.
 
 Immediately before a handler, after its per-job application is constructed,
 WorkSchedule::start atomically checks the matching token and strict

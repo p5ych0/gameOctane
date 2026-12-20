@@ -10,6 +10,7 @@ use P5ych0\GameOctane\Runtime\BackgroundWorker;
 use P5ych0\GameOctane\Tests\Support\HttpTestCase;
 use P5ych0\GamePlayer\Funds\LedgerAudit;
 use P5ych0\GamePlayer\Storage\RecordKind;
+use RuntimeException;
 
 final class BackgroundWorkerTest extends HttpTestCase
 {
@@ -38,6 +39,27 @@ final class BackgroundWorkerTest extends HttpTestCase
             $s->withdraw($s->first, 10, $id);
         }
         self::assertSame(2960, $s->balance($s->first)->available->units);
+        (new LedgerAudit($this->app->players->store))->verify();
+    }
+
+    public function testMeasurementFailureCannotRescheduleACommittedWithdrawal(): void
+    {
+        $s = new Scenario($this->app);
+        $s->withdraw($s->first, 10, 'traced');
+        $worker = new BackgroundWorker(ProviderMode::Success);
+        try {
+            $worker->poll(static function (string $kind, string $id, float $start, float $end): void {
+                self::assertSame(['transfer', 'traced'], [$kind, $id]);
+                self::assertGreaterThanOrEqual($start, $end);
+                throw new RuntimeException('Failed to save timing.');
+            });
+            self::fail('Expected the timing error.');
+        } catch (RuntimeException $error) {
+            self::assertSame('Failed to save timing.', $error->getMessage());
+        }
+        self::assertSame(0, $worker->poll());
+        self::assertSame(2980, $s->balance($s->first)->available->units);
+        self::assertSame(1, $this->app->players->store->read(RecordKind::Outbox, 'traced')['attempts']);
         (new LedgerAudit($this->app->players->store))->verify();
     }
 

@@ -9,6 +9,37 @@ use P5ych0\GameOctane\Tests\Support\HttpTestCase;
 
 final class PausedRoomHttpTest extends HttpTestCase
 {
+    public function testFundingHintsFollowTheRoomAcrossRequestsOnTheSamePeer(): void
+    {
+        $funded = new HttpClient(getenv('BOHDAN_TOKEN'), 'http://peer:8000');
+        $empty = new HttpClient(getenv('SPECTATOR_TOKEN'), 'http://peer:8000');
+        $command = $this->envelope($funded, 'join', ['seat' => 2]);
+        $this->checkAdmission($funded, $empty, true);
+        $this->change('pause-room');
+        $this->checkAdmission($funded, $empty, false);
+        self::assertSame(409, $funded->request('POST', '/commands', $command)->status);
+        self::assertSame(0, $funded->request('GET', '/me')->data['balance']['reserved_play']);
+        $this->change('open-room');
+        $this->checkAdmission($funded, $empty, true);
+    }
+
+    private function checkAdmission(HttpClient $funded, HttpClient $empty, bool $open): void
+    {
+        foreach ([$funded, $empty] as $guest) {
+            $response = $guest->request('GET', '/items/holdem-one');
+            self::assertSame(200, $response->status);
+            self::assertSame('no', $response->headers['x-transaction-active']);
+            self::assertSame($open, $response->data['accepting']);
+            $data = $response->data['engine']['data'];
+            self::assertSame($open && $guest === $funded, in_array('join', $data['actions'], true));
+            self::assertSame($open && $guest === $empty, isset($data['funding_requirement']));
+            if (isset($data['funding_requirement'])) {
+                self::assertSame('join', $data['funding_requirement']['action']);
+                self::assertSame(1200, $data['funding_requirement']['deficit']);
+            }
+        }
+    }
+
     public function testPauseAcrossWorkersStopsPreparationButKeepsExitAndActivePlay(): void
     {
         $peer = new HttpClient(getenv('BOHDAN_TOKEN'), 'http://peer:8000');

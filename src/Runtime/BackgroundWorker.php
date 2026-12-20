@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameOctane\Runtime;
 
+use Closure;
 use P5ych0\GameIntegration\Application;
 use P5ych0\GameIntegration\Command\TableMaintenance;
 use P5ych0\GameIntegration\Player\ProviderMode;
@@ -22,7 +23,8 @@ final readonly class BackgroundWorker
     {
     }
 
-    public function poll(): int
+    /** Optional timing sink receives only completed job identities and handler boundaries, outside retry handling. */
+    public function poll(?Closure $completed = null): int
     {
         $schedule = new WorkSchedule(new PgUnit((new Connection())->open()));
         $count = 0;
@@ -35,10 +37,15 @@ final readonly class BackgroundWorker
                         continue;
                     }
                     ++$count;
+                    $started = $completed === null ? null : microtime(true);
                     $this->process($job, $jobSchedule, $work);
                 } catch (Throwable $failure) {
                     fprintf(STDERR, "Background %s failed (%s). Scheduling retry.\n", $kind, $failure::class);
                     $schedule->failed($work);
+                    continue;
+                }
+                if ($completed !== null) {
+                    $completed($kind, $work['subject'], $started, microtime(true));
                 }
             }
         }

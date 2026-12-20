@@ -131,6 +131,24 @@ final class LoadTargetPresenceTest extends HttpTestCase
         }
     }
 
+    public function testZeroProgressPassMustLeaveEveryTargetIntact(): void
+    {
+        $db = $this->app->unit->connection();
+        $db->beginTransaction();
+        try {
+            $this->fixture($db);
+            $observer = new LoadObservation($db, true);
+            $observer->verifyUnchanged();
+            self::assertSame(['table-target'], $observer->expectedIds());
+            $db->exec("UPDATE pg_temp.table_seats SET player_id='other'");
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('Historical single pass changed table state');
+            $observer->verifyUnchanged();
+        } finally {
+            $db->rollBack();
+        }
+    }
+
     private function release(PDO $db): void
     {
         $db->exec("DELETE FROM pg_temp.table_seats WHERE table_id='table-target';
