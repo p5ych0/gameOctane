@@ -62,12 +62,17 @@ def logical(state):
 def restore(stack, copy, broken=False):
     start = time.monotonic()
     stack.replace()
-    data = copy.read()
+    try:
+        data = copy.read()
+    except Rejected:
+        stack.record('checksum_mismatch', expected_sha256=copy.sha, actual_sha256=digest(copy.path.read_bytes()))
+        raise
     importing = time.monotonic()
     command = 'pg_restore -e --single-transaction -O -x' + CLIENT
     if broken:
         error = stack.pg(command, data, expected=1)
         require(b'pg_restore: error:' in error and stack.empty(), 'Import was not rolled back')
+        stack.record('import_rollback', empty=True, sha256=copy.sha)
         raise Rejected('import')
     stack.pg(command, data)
     stack.record('import', import_ms=ms(importing), sha256=copy.sha, age_ms=ms(copy.boundary))
