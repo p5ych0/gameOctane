@@ -1,0 +1,7 @@
+services:
+  worker:
+    restart: "no"
+    environment:
+      - DR_AFTER_COMMIT
+  tests:
+    command: ["tail", "-f", "/dev/null"]

@@ -170,3 +170,7 @@ keeps the original game completion time in `finished_utc` on the games route.
 Games use start time followed by sequence. For a single asset the last
 unfiltered movement shows the balance at that posting. A later concurrent
 write can change the balance before the next request.
+
+## Disaster recovery
+
+Run the separate [disaster recovery exercise](docs/DISASTER-RECOVERY.md) with `python3 scripts/dr/run.py`. It recreates only its own disposable Compose database.
