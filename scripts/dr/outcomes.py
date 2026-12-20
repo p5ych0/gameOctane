@@ -5,6 +5,7 @@ import re
 
 from fixture_values import READY, balances_by_player, final_tables
 from journal import Journal, POLL, PSQL, number, same
+from snapshot_rules import check_result
 
 CRASHES = ('claimed', 'committing', 'committed')
 # Fixed WorkSchedule contract for both exercises, in whole database seconds.
@@ -98,7 +99,7 @@ class Outcomes(Journal):
         if self.case == 'control':
             self.control = value
         self.check(same(value, self.control), 'verify differs from control')
-        return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+        return value
 
     def dispatch(self, remote):
         retry = self.case.startswith(('external-', 'unavailable-'))
@@ -168,10 +169,12 @@ class Outcomes(Journal):
         self.boots += n
         self.boot()
         self.payout(seed)
-        digest = self.business()
+        value = self.business()
+        digest = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
         self.stop()
         self.dispatch(remote)
         counts = self.gate()
+        check_result(self.check, counts, value)
         self.check(counts['work_schedule'] == 2 and counts['table_seats'] == counts['settlement_jobs'] == 3,
                    'final snapshot work_schedule, table_seats or settlement_jobs inconsistent')
         row = self.result(outcome='pass', workers=n, business_sha256=digest)

@@ -5,6 +5,7 @@ import re
 from fixture_values import opening
 from journal import CLIENT, number, same, sha
 from outcomes import CRASHES, Outcomes
+from snapshot_rules import check_marker
 
 CORRUPT = {'S1': 'settlements', 'S2': 'sessions', 'S3': 'maintenance', 'S4': 'sessions',
            'S5': 'cards', 'C3': 'cards'}
@@ -62,6 +63,12 @@ class ExerciseLog(Outcomes):
                    if damaged[1][k] != original[1][k] or damaged[0][k] != n}
         self.check(changes == DAMAGE[self.case] and same(original[2], damaged[2]),
                    'backup snapshot unexpected corruption or sequence change')
+        if self.case == 'D1-match':
+            # Both edits start from base. Changing a match cannot produce
+            # the same retained sessions as moving that session to another table.
+            moved = self.copies['D1-table'][1]
+            self.check(damaged[1]['game_sessions'] != moved[1]['game_sessions'],
+                       'game_sessions digest identical after D1-table and D1-match')
         state = self.restore(self.case)
         self.gate(reason, state)
         self.offline()
@@ -104,7 +111,7 @@ class ExerciseLog(Outcomes):
     def boundary(self):
         self.case = 'boundary'
         self.restore('base')
-        self.backup('boundary')
+        boundary_state = self.backup('boundary')
         self.tests('php', 'scripts/dr/inject.php', 'marker')
         self.sql(2)
         state = self.restore('boundary')
@@ -114,6 +121,7 @@ class ExerciseLog(Outcomes):
                    and re.fullmatch(r'transfer-top-up-succeeded-[a-f0-9]{64}\|[1-9][0-9]*\|[1-9][0-9]*', row['posting'])
                    and number(row['confirmed_ms']) and number(row['loss_window_ms'])
                    and row['confirmed_ms'] <= row['loss_window_ms'], 'invalid rpo marker or observation window')
+        check_marker(self.check, boundary_state[2], row['posting'])
         start, end = self.intervals['start']
         boundary = self.copies['boundary'][0]['boundary_ms']
         self.check(start - .003 <= boundary + row['confirmed_ms'] <= boundary + row['loss_window_ms'] <= end + .003,
