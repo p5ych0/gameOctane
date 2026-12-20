@@ -1,4 +1,5 @@
 """Check single-asset payouts in a completed DR log without contacting the database."""
+import argparse
 from collections import defaultdict
 import json
 from pathlib import Path
@@ -75,9 +76,20 @@ def analyze(path):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 2:
-        sys.exit('Usage: python3 scripts/dr/analyze.py PATH/TO/events.jsonl')
+    sys.dont_write_bytecode = True
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--full', action='store_true', help='validate the entire exercise offline')
+    parser.add_argument('--profile', choices=('c1-c4', 'd1'))
+    parser.add_argument('journal', type=Path)
+    args = parser.parse_args()
+    if args.profile and not args.full:
+        parser.error('--profile requires --full')
     try:
-        print(json.dumps(analyze(Path(sys.argv[1]))))
+        if args.full:
+            from exercise import full
+            result = full(args.journal, args.profile or 'c1-c4')
+        else:
+            result = analyze(args.journal)
+        print(json.dumps(result))
     except (KeyError, TypeError, ValueError, OSError, AttributeError) as error:
         sys.exit(f'DR analysis failed: {error}')

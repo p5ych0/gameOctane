@@ -8,7 +8,9 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
-from analyze import analyze
+from exercise import full
+from mutations import verify_controls
+from session_faults import damage
 from faults import BARRIERS, PENDING, TARGET, attach, attempts, confirm_provider, crash, provider_copy
 from faults import count_claims, confirm_claims, lease_check, observe, synchronize, worker_ids
 from recovery import Backup, Rejected, backup, gate, restore
@@ -128,6 +130,11 @@ class Exercise:
         restore(s, base)
         s.fixture('hosted-corrupt')
         self.reject(backup(s, self.private, 'C3'), 'cards')
+        for name in ('D1-table', 'D1-match', 'D1-split'):
+            self.case(name)
+            restore(s, base)
+            damage(s, name)
+            self.reject(backup(s, self.private, name), 'cards')
         self.case('clean-after-rejections')
         self.resume(restore(s, base), 2)
 
@@ -266,8 +273,11 @@ def main():
         finally:
             s.call('down', '--volumes', '-t', '2')
     s.record('complete')
-    summary = analyze(report / 'events.jsonl')
-    require(summary == {'verified_payouts': 24, 'rejected_cases': 12}, 'Incomplete recovery exercise')
+    path = report / 'events.jsonl'
+    summary = full(path, 'd1', report / 'matrix.json')
+    require(summary['results'] == 39 and summary['verified_payouts'] == 24 and summary['rejected_cases'] == 15,
+            'Incomplete recovery exercise')
+    verify_controls(path, 'd1')
     print('All recovery scenarios passed.')
 
 

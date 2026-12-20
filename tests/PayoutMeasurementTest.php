@@ -18,6 +18,15 @@ final class PayoutMeasurementTest extends TestCase
         ];
     }
 
+    public function testFullExerciseEvidenceWithAssertionsDisabled(): void
+    {
+        $command = ['python3', '-B', '-O', 'scripts/dr/test_exercise.py'];
+        $process = new Process($command, dirname(__DIR__));
+        $status = $process->run();
+        self::assertSame(0, $status, $process->getErrorOutput());
+        self::assertStringContainsString('OK', $process->getErrorOutput());
+    }
+
     #[DataProvider('suites')]
     public function testDisasterRecoveryObserver(string $suite): void
     {

@@ -101,8 +101,38 @@ Run the independent payout checker on a completed log from the checkout.
 python3 scripts/dr/analyze.py reports/dr-EXAMPLE/events.jsonl
 ~~~
 
-Expect 24 paired measurements and 12 rejections from a full run. This
-checker covers payout evidence. Also require a successful runner exit,
-36 matrix rows and the final completion event. The regular suite and DR
-runner exercise the counting query against synthetic PostgreSQL rows with
-zero, one and two matching postings and unrelated entries.
+The default command checks paired payouts only. It does not certify the
+case inventory, import safety or a complete exercise. The runner also checks
+the counting query against zero, one and two postings and unrelated entries.
+
+## Full offline verification
+
+Select the profile independently of the input. The default full profile
+covers the historical C1-C4 journal. Use d1 for new runs.
+
+~~~sh
+python3 -O scripts/dr/analyze.py --full reports/dr-OLD/events.jsonl
+python3 -O scripts/dr/analyze.py --full --profile d1 reports/dr-NEW/events.jsonl
+~~~
+
+Both profiles require exactly 24 verified single-asset payouts. The older
+profile has 36 results and 12 rejections. The new one has 39 results and
+15 rejections. D1-table, D1-match and D1-split must stop at cards twice.
+The last case separates the session and match keys across two retained
+rows on different tables. A fresh clean import must then recover normally.
+
+The offline command uses only the Python standard library and the journal.
+It checks the expected sequence of cases and commands, backup and import
+digests, repeated read-only audits and CLI outcomes, admission, crash and
+restart boundaries, worker races, transfers, replay and the final state.
+The hosted PHP response and its payout_check copy count as one observation.
+SQL provides the other. The earlier checksum case records the empty instance,
+absence of an import command and rejection. Only the new profile records the
+two distinct digests and an explicit rollback observation for a bad import.
+
+The full runner also compares matrix.json with the results, then checks
+30 altered copies of the journal in a temporary directory. A complete
+event alone is insufficient. Require a zero process exit as well. The
+validator detects missing or contradictory observations. It cannot
+authenticate a fabricated, internally consistent log, inspect omitted
+SQL inputs or prove that an unrecorded external effect never occurred.
