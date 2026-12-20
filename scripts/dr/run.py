@@ -8,8 +8,9 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+from analyze import analyze
 from faults import BARRIERS, PENDING, TARGET, attach, attempts, confirm_provider, crash, provider_copy
-from faults import count_claims, confirm_claims, lease_check, synchronize, worker_ids
+from faults import count_claims, confirm_claims, lease_check, observe, synchronize, worker_ids
 from recovery import Backup, Rejected, backup, gate, restore
 from stack import ROOT, Stack, digest, ms, require
 
@@ -48,14 +49,14 @@ class Exercise:
     def resume(self, start, count, point=None, retried=False, external=None):
         s = self.s
         gate(s)
-        s.fixture('checkpoint')
+        checkpoint = s.fixture('checkpoint')
         if external:
             attach(s, external)
             gate(s)
         audited = ms(start)
         s.open()
         http = ms(start)
-        count_claims(s)
+        target = count_claims(s, checkpoint)
         if point:
             crash(s, point)
             self.boots += 1
@@ -72,9 +73,8 @@ class Exercise:
             lease_check(s, initial)
         s.fixture('drain')
         drained = ms(start)
-        business = self.restart(count, original)
+        business = self.restart(count, original, target, point)
         s.stop()
-        confirm_claims(s, point)
         confirm_provider(s, retried, external)
         gate(s)
         if self.control is None:
@@ -84,13 +84,14 @@ class Exercise:
                     action_ms=action, drained_ms=drained, verified_ms=ms(start),
                     business_sha256=digest(json.dumps(business, sort_keys=True).encode()))
 
-    def restart(self, count, original):
+    def restart(self, count, original, target, point):
         s = self.s
         require(set(s.owned('worker', count)) == set(original), 'Worker lost before restart')
         s.call('restart', '-t', '2', 'worker')
         s.owned('worker', count)
         self.boots += count
         worker_ids(s, self.boots)
+        confirm_claims(s, point, target)
         return s.fixture('verify')
 
     def twice(self, name, copy, **options):
@@ -123,6 +124,10 @@ class Exercise:
             restore(s, base)
             s.sql(sql)
             self.reject(backup(s, self.private, name), phase)
+        self.case('C3')
+        restore(s, base)
+        s.fixture('hosted-corrupt')
+        self.reject(backup(s, self.private, 'C3'), 'cards')
         self.case('clean-after-rejections')
         self.resume(restore(s, base), 2)
 
@@ -181,6 +186,47 @@ class Exercise:
         self.case('boundary-repeat')
         self.resume(restore(s, copy), 2)
 
+    def hosted(self):
+        s = self.s
+        self.case('hosted-source')
+        s.replace()
+        s.php('scripts/initialize.php')
+        initial = s.fixture('hosted-seed')
+        gate(s)
+        base = backup(s, self.private, 'hosted')
+        for case, removal in {
+            'C1': "player_records WHERE kind='profile' AND id='1001'",
+            'C2-table': "game_tables WHERE id='table-dr-empty'",
+            'C2-item': "catalog_records WHERE kind='item' AND id='dr-empty'",
+            'C2-placement': "catalog_records WHERE kind='placement' AND document::json->>'item'='dr-empty'",
+        }.items():
+            self.case(case)
+            restore(s, base)
+            require(s.sql('DELETE FROM ' + removal + ' RETURNING 1') == '1', 'Expected one deleted row')
+            self.reject(backup(s, self.private, case), 'catalog')
+        self.case('C1-C2')
+        start = restore(s, base)
+        gate(s)
+        audited = ms(start)
+        checkpoint = s.fixture('owner')
+        require(checkpoint == initial, 'Hosted checkpoint changed')
+        target = count_claims(s, checkpoint)
+        synchronize(s, 2)
+        self.boots += 2
+        worker_ids(s, self.boots)
+        observe(s, "SELECT complete FROM settlement_jobs WHERE item_id='dr-pending'")
+        drained = ms(start)
+        s.stop()
+        confirm_claims(s, None, target)
+        proof = s.fixture('hosted-payout')
+        s.record('payout_check', **proof)
+        require(proof['match_id'] == target and proof['jobs'] == proof['receipts'] == proof['postings'] == 1,
+                'Unexpected payout for guests')
+        gate(s)
+        s.fixture('hosted-seat')
+        gate(s)
+        self.result(outcome='hosted', workers=2, audits_ms=audited, drained_ms=drained, verified_ms=ms(start))
+
     def execute(self):
         s = self.s
         self.case('control')
@@ -197,6 +243,7 @@ class Exercise:
         s.php('scripts/initialize.php')
         s.fixture('paid')
         self.twice('paid', backup(s, self.private, 'paid'))
+        self.hosted()
 
 
 def main():
@@ -213,10 +260,14 @@ def main():
         require(filesystem not in (b'tmpfs', b'ramfs'), 'Need persistent local storage')
         try:
             s.prepare()
+            s.call('exec', '-T', '-u', s.user, 'tests', 'python3', '-B', 'scripts/dr/test_payout.py')
+            s.record('payout_tests', passed=True)
             Exercise(s, Path(directory)).execute()
         finally:
             s.call('down', '--volumes', '-t', '2')
     s.record('complete')
+    summary = analyze(report / 'events.jsonl')
+    require(summary == {'verified_payouts': 24, 'rejected_cases': 12}, 'Incomplete recovery exercise')
     print('All recovery scenarios passed.')
 
 

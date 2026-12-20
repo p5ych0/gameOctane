@@ -11,6 +11,7 @@ use Throwable;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require __DIR__ . '/MixedFixture.php';
+require __DIR__ . '/HostedFixture.php';
 require __DIR__ . '/FixtureState.php';
 require __DIR__ . '/RecoveryHttp.php';
 require __DIR__ . '/RecoveryResult.php';
@@ -54,6 +55,9 @@ function runFixture(string $mode): array
         remember('fixture', $checkpoint);
 
         return $checkpoint;
+    }
+    if (str_starts_with($mode, 'hosted-') || $mode === 'owner') {
+        return (new HostedFixture($state->app))->run($mode);
     }
     $before = recall('fixture');
     if ($mode === 'drain') {

@@ -1,4 +1,6 @@
 """Transaction barriers and an independent copy of the two synthetic provider outcomes."""
+from pathlib import Path
+import re
 import time
 
 from stack import SQL, digest, ms, require
@@ -6,6 +8,8 @@ from stack import SQL, digest, ms, require
 TARGET = "('dr-topup','dr-withdrawal')"
 REMOTE = "SELECT * FROM provider_remote WHERE operation_id IN " + TARGET + " ORDER BY operation_id"
 PENDING = " WHERE kind='settlement' AND subject=(SELECT match_id FROM settlement_jobs WHERE item_id='dr-pending')"
+ORIGINAL_JOB = "SELECT match_id, table_id, complete FROM settlement_jobs WHERE item_id='dr-pending'"
+PAYOUT = Path(__file__).with_name('payout.sql').read_text()
 BARRIERS = {
     'claimed': (83001, 'BEFORE UPDATE ON work_schedule',
                 "OLD.kind='settlement' AND OLD.lease IS NOT NULL AND OLD.lease=NEW.lease"),
@@ -170,25 +174,48 @@ def lease_check(stack, initial):
     raise RuntimeError('Lease did not expire within 40 seconds')
 
 
-def count_claims(stack):
+def match_literal(target):
+    # psql receives a script, including a trigger body. Only fixture-generated IDs are valid literals.
+    require(isinstance(target, str) and re.fullmatch('match-[0-9a-f]{32}', target), 'Invalid payout match ID')
+    return f"'{target}'"
+
+
+def count_claims(stack, checkpoint):
     """Count lease changes for the pre-existing job only, independent of the journal."""
-    stack.sql("""
+    target = checkpoint.get('pending')
+    literal = match_literal(target)
+    paid = checkpoint.get('pending_complete')
+    require(type(paid) is bool, 'Missing payout status')
+    rows = stack.sql(ORIGINAL_JOB).splitlines()
+    require(len(rows) == 1, 'Missing or ambiguous payout target')
+    require(rows[0] == target + '|table-dr-pending|' + ('t' if paid else 'f'), 'Payout target changed')
+    stack.record('payout_target', match_id=target, already_paid=paid)
+    stack.sql(f"""
         CREATE SEQUENCE dr_claims;
         CREATE FUNCTION dr_claim() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.kind='settlement' AND NEW.lease IS DISTINCT FROM OLD.lease AND NEW.lease IS NOT NULL
-                AND NEW.subject=(SELECT match_id FROM settlement_jobs WHERE item_id='dr-pending') THEN
+                AND NEW.subject={literal} THEN
                 PERFORM nextval('dr_claims');
             END IF;
             RETURN NEW;
         END $$;
         CREATE TRIGGER dr_claim AFTER UPDATE ON work_schedule FOR EACH ROW EXECUTE FUNCTION dr_claim()
     """)
+    return target
 
 
-def confirm_claims(stack, point):
-    count = stack.sql('SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM dr_claims')
-    expected = 0 if stack.case.startswith('paid-') else 2 if point in ('claimed', 'committing') else 1
-    require(int(count) == expected, 'Unexpected claim count for the original payout')
-    stack.record('payout', claims=int(count), postings=1)
-    stack.sql('DROP FUNCTION dr_claim() CASCADE; DROP SEQUENCE dr_claims')
+def confirm_claims(stack, point, target):
+    try:
+        claims = int(stack.sql('SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM dr_claims'))
+        row = stack.sql(PAYOUT.replace(':match_id', match_literal(target)))
+        postings, receipts, jobs = map(int, row.split('|'))
+        stack.record('payout', source='player_records.journal', match_id=target, claims=claims,
+                     postings=postings, receipts=receipts, jobs=jobs)
+        # Only this single-asset fixture expects one journal entry per match.
+        require(postings == 1, 'Unexpected posting count for the original payout')
+        require(receipts == jobs == 1, 'Expected one receipt and one completed payout job')
+        expected = 0 if stack.case.startswith('paid-') else 2 if point in ('claimed', 'committing') else 1
+        require(claims == expected, 'Unexpected claim count for the original payout')
+    finally:
+        stack.sql('DROP FUNCTION dr_claim() CASCADE; DROP SEQUENCE dr_claims')

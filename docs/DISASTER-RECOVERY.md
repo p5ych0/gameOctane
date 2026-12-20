@@ -75,3 +75,34 @@ marker written after the dump is deliberately lost. Reconcile external receipts
 by original ID before retrying any real operation. Logical dumps without WAL
 archiving and point-in-time recovery provide no zero-loss guarantee. These are
 local verification measurements only.
+
+## Hosted recovery and measured payouts
+
+The matrix contains the original control, 22 mixed recoveries and seven
+expected rejections. Five more inconsistent dumps must fail before writers
+start. They omit the unseated owner's profile, an empty table, its catalogue
+item or its placement, or add a score to both history representations while
+leaving the plan unchanged. A separate clean hosted import races two workers
+on the guests' payout, checks their exact balances and admits the first
+player at the previously empty table. This case uses the domain API directly
+and has no HTTP readiness measurement.
+
+The journal observation is scoped to the original card match, table and
+settlement entry type. The runner pins the match before starting workers and
+records committed entries, receipts, completed jobs and lease acquisitions
+separately. One posting is expected only for this single-asset fixture.
+Provider attempts and durable effects are checked independently. PHP also
+counts the target in its full reconciliation. Earlier payout events without
+a source were populated with a constant and cannot establish the count.
+
+Run the independent payout checker on a completed log from the checkout.
+
+~~~sh
+python3 scripts/dr/analyze.py reports/dr-EXAMPLE/events.jsonl
+~~~
+
+Expect 24 paired measurements and 12 rejections from a full run. This
+checker covers payout evidence. Also require a successful runner exit,
+36 matrix rows and the final completion event. The regular suite and DR
+runner exercise the counting query against synthetic PostgreSQL rows with
+zero, one and two matching postings and unrelated entries.

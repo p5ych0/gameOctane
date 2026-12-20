@@ -71,6 +71,9 @@ class Stack:
 
     def fixture(self, action):
         value = json.loads(self.php('scripts/dr/fixture.php', action))
+        if action == 'verify':
+            # Per-run match IDs must stay out of the cross-snapshot business digest.
+            self.record('payout_check', **value.pop('payout_check'))
         self.record(action, value=value)
         return value
 

@@ -33,8 +33,9 @@ final readonly class RecoveryResult
                 'movements' => $this->movements($owner, $history['balance'], $journal),
             ];
         }
+        [$settlements, $payout] = $this->settlements($journal);
         $result = ['balances' => $balances, 'tables' => $this->http->tables(), 'reserves' => $this->reserves(),
-            'settlements' => $this->settlements($journal), 'journal' => count($journal), 'owners' => $owners,
+            'settlements' => $settlements, 'payout_check' => $payout, 'journal' => count($journal), 'owners' => $owners,
             'provider_effects' => $this->effects($journal), 'maintenance' => $this->maintenance()];
         $before = $this->businessDigest();
         $this->http->replay();
@@ -113,7 +114,7 @@ final readonly class RecoveryResult
         return $counts;
     }
 
-    private function settlements(array $journal): int
+    private function settlements(array $journal): array
     {
         $expected = [$this->before['active']['match_id'], $this->before['pending'], $this->before['paid']];
         sort($expected);
@@ -130,7 +131,14 @@ final readonly class RecoveryResult
         $receipts = $this->sql->rows("SELECT match_id FROM player_records WHERE kind = 'settlement' ORDER BY match_id");
         check($paid === $expected && array_column($receipts, 'match_id') === $expected, 'Expected one posting and receipt per match');
 
-        return count($paid);
+        $target = $this->before['pending'];
+
+        return [count($paid), [
+            'match_id' => $target,
+            'postings' => array_count_values($paid)[$target],
+            'jobs' => array_count_values(array_column($jobs, 'match_id'))[$target],
+            'receipts' => array_count_values(array_column($receipts, 'match_id'))[$target],
+        ]];
     }
 
     private function effects(array $journal): array
