@@ -3,6 +3,8 @@ import json
 import math
 import re
 
+from snapshot_rules import check_snapshot, logical, next_available
+
 CLIENT = ' -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 PSQL = 'exec psql -XqAt -v ON_ERROR_STOP=1' + CLIENT
 POLL = 'if test -f reports/background-workers.txt; then cat reports/background-workers.txt; fi'
@@ -51,6 +53,7 @@ class Journal:
         self.containers = set()
         self.systems = set()
         self.copies = {}
+        self.archives = {}
         self.results = []
         self.pending = None
         self.boots = 0
@@ -165,11 +168,7 @@ class Journal:
                    and all(type(x) is int and x >= 0 for x in counts.values()), 'snapshot.counts invalid')
         self.check(isinstance(hashes, dict) and hashes.keys() == TABLES and all(map(sha, hashes.values())),
                    'snapshot.hashes invalid')
-        self.check(isinstance(seq, dict) and type(seq.get('log_cnt')) is int and type(seq.get('is_called')) is bool
-                   and type(seq.get('last_value')) is int, 'snapshot.sequence invalid')
-        self.check(seq.get('seqcycle') is False and same(seq.get('seqincrement'), 1)
-                   and same(seq.get('seqcache'), 1) and same(seq.get('seqmin'), 1)
-                   and seq['last_value'] >= 1 and seq['log_cnt'] >= 0, 'snapshot.sequence invalid generator')
+        check_snapshot(self.check, counts, hashes, seq)
         return counts, hashes, seq
 
     def interval(self, name):
@@ -201,8 +200,18 @@ class Journal:
         self.check(before - .003 <= start <= dumped - dump + .003
                    and dumped - .003 <= start + row['dump_ms'] <= listed + .003
                    and verified - .003 <= start + row['verified_ms'] <= self.time + .003, 'backup times inconsistent')
-        self.copies[name] = row, state
+        self.register_backup(name, row, state)
         return state
+
+    def register_backup(self, name, row, state):
+        digest = row['sha256']
+        if digest in self.archives:
+            size, previous = self.archives[digest]
+            self.check(size == row['size'], 'backup.sha256 reused with different size')
+            self.check(same(logical(previous), logical(state)), 'backup.sha256 reused with different logical snapshot')
+        else:
+            self.archives[digest] = row['size'], state
+        self.copies[name] = row, state
 
     def restore(self, name, was_empty=False):
         self.interval('start')
@@ -220,15 +229,15 @@ class Journal:
         self.isolated()
         new = self.snapshot()
         self.take('exact', old_log_cnt=state[2]['log_cnt'], new_log_cnt=new[2]['log_cnt'])
-        # Physical sequence cache bookkeeping can change only across instances.
-        seq = dict(state[2], log_cnt=new[2]['log_cnt'])
-        self.check(same(new, (*state[:2], seq)), 'import snapshot differs from backup')
+        self.check(same(logical(new), logical(state)), 'import snapshot differs from backup')
         return new
 
     def gate(self, failure=None, initial=None):
         self.offline()
         self.isolated()
         state = self.snapshot()
+        if failure != 'sequence':
+            next_available(self.check, state[2])
         self.check(initial is None or same(initial, state), 'snapshot changed before gate')
         stages = STAGES[:STAGES.index(failure)+1] if failure else STAGES
         cli = f'Restore rejected during {failure}: DomainException' if failure else SUCCESS

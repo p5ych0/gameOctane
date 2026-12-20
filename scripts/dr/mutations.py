@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from exercise import full
+from snapshot_controls import changes as snapshot_changes
 
 
 def changes(rows):
@@ -41,15 +42,20 @@ def changes(rows):
     yield 'mixed-1.*seed', patch
 
 
-def copies(lines, rows):
-    def encode(row):
-        return json.dumps(row).encode() + b'\n'
+def encode(row):
+    return json.dumps(row).encode() + b'\n'
 
-    for reason, patch in changes(rows):
+
+def patched(lines, rows, controls):
+    for reason, patch in controls:
         sample = lines.copy()
         for index, fields in patch.items():
             sample[index] = encode(rows[index] | fields)
         yield reason, sample
+
+
+def copies(lines, rows):
+    yield from patched(lines, rows, changes(rows))
     yield 'mixed-1.*scenario', [line for line, row in zip(lines, rows) if row['case'] != 'mixed-1']
     replacement = next(r for r in rows if r['case'] == 'S1' and r['event'] == 'result')
     sample = [line for line, row in zip(lines, rows) if row['case'] != 'C1']
@@ -75,9 +81,17 @@ def verify_controls(path, profile):
     original = path.read_bytes()
     lines = original.splitlines(keepends=True)
     rows = list(map(json.loads, lines))
+    verify_rejections(copies(lines, rows), profile, 30)
+    if profile == 'd1':
+        verify_rejections(patched(lines, rows, snapshot_changes(rows)), profile, 8)
+    if original != path.read_bytes():
+        raise RuntimeError('Modified original journal')
+
+
+def verify_rejections(samples, profile, expected):
     with tempfile.TemporaryDirectory() as tmp:
         total = 0
-        for total, (reason, sample) in enumerate(copies(lines, rows), 1):
+        for total, (reason, sample) in enumerate(samples, 1):
             copy = Path(tmp) / f'control-{total}.jsonl'
             copy.write_bytes(b''.join(sample))
             try:
@@ -87,5 +101,5 @@ def verify_controls(path, profile):
                     raise RuntimeError(f'Control {total} failed for the wrong reason') from exc
             else:
                 raise RuntimeError(f'Accepted modified recovery evidence in control {total}')
-    if total != 30 or original != path.read_bytes():
-        raise RuntimeError('Missing recovery controls or modified original')
+    if total != expected:
+        raise RuntimeError('Missing recovery controls')

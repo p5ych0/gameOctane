@@ -131,8 +131,33 @@ absence of an import command and rejection. Only the new profile records the
 two distinct digests and an explicit rollback observation for a bad import.
 
 The full runner also compares matrix.json with the results, then checks
-30 altered copies of the journal in a temporary directory. A complete
-event alone is insufficient. Require a zero process exit as well. The
+the original 30 altered copies and eight snapshot controls for the d1 profile
+in a temporary directory. Six target the original inconsistencies. Two use
+nonzero counts to isolate the comparison with the verified business result.
+A complete event alone is insufficient. Require a zero process exit as well. The
 validator detects missing or contradictory observations. It cannot
 authenticate a fabricated, internally consistent log, inspect omitted
 SQL inputs or prove that an unrecorded external effect never occurred.
+
+### Snapshot consistency
+
+Within an exercise a repeated dump digest must identify the same size,
+table counts, row digests and logical sequence state. PostgreSQL can change
+the physical sequence log counter across restores. It must remain unchanged
+within each read-only audit. Different archive bytes may describe the same
+database. D1-table and D1-match start from the same clean archive and preserve
+the row count, but moving a session and renaming its match must produce
+different session digests. D1-split still requires one additional row.
+
+DatabaseDigest hashes a JSON list of row strings. Only empty tables have
+the digest of an empty list. After writers stop, the mixed fixture must
+have one table for every item in the complete HTTP result. Journal entries
+are a subset of player records. Hosted recovery keeps its separate contract.
+
+A successful sequence stage requires an available next number. The marker
+posting must fall between the first available number in the boundary dump
+and the sequence maximum, inclusive. Other consumers and rollbacks can
+leave gaps. The offline check cannot reconstruct unrecorded allocations.
+
+Run the fast snapshot boundary tests with
+`python3 -B -O scripts/dr/test_snapshot.py`.

@@ -20,17 +20,23 @@ final class PayoutMeasurementTest extends TestCase
 
     public function testFullExerciseEvidenceWithAssertionsDisabled(): void
     {
-        $command = ['python3', '-B', '-O', 'scripts/dr/test_exercise.py'];
-        $process = new Process($command, dirname(__DIR__));
-        $status = $process->run();
-        self::assertSame(0, $status, $process->getErrorOutput());
-        self::assertStringContainsString('OK', $process->getErrorOutput());
+        $this->checkPython(['-O', 'scripts/dr/test_exercise.py']);
+    }
+
+    public function testSnapshotEvidenceWithAssertionsDisabled(): void
+    {
+        $this->checkPython(['-O', 'scripts/dr/test_snapshot.py']);
     }
 
     #[DataProvider('suites')]
     public function testDisasterRecoveryObserver(string $suite): void
     {
-        $process = new Process(['python3', '-B', 'scripts/dr/test_payout.py', $suite], dirname(__DIR__));
+        $this->checkPython(['scripts/dr/test_payout.py', $suite]);
+    }
+
+    private function checkPython(array $arguments): void
+    {
+        $process = new Process(['python3', '-B', ...$arguments], dirname(__DIR__));
         $status = $process->run();
         self::assertSame(0, $status, $process->getErrorOutput());
         self::assertStringContainsString('OK', $process->getErrorOutput());
